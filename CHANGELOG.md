@@ -2,6 +2,16 @@
 
 本项目的所有重要版本变更均记录于此。
 
+## [1.0.2] - 2026-12-17
+
+### Fixed & Improved (P0 / P1 / P2)
+- **支持站内 SPA 路由切换与样式零泄漏 (P0)**：`@match` 扩展至 `https://weread.qq.com/web/*` 并监听 `history.pushState / replaceState / popstate`，支持从书架/分类页同标签点书直入生效，返回书架时自动卸载根节点主题变量与 DOM 监听，杜绝样式残留。
+- **保留 Canvas 半透明文字层次 (P0)**：`mapCanvasFillStyle` 解析并保留 `rgba()` / `#rrggbbaa` 的 Alpha 透明度，防止注释、引文等淡色文字被强制转为不透明正文色。
+- **跨平台快捷键兼容与输入框防误触 (P0)**：通过 `e.code === 'KeyW'` 兼容 macOS `Option + W`，并在输入法组字中（`isComposing`）或焦点位于输入框/富文本编辑器（`.ck-content`）时自动避让。
+- **本地配置 Schema 校验与防抖持久化 (P0/P1)**：新增 `sanitizeSettings` 逐字段校验防脏数据注入，`localStorage` 写入改为防抖 + `pagehide` 兜底刷盘。
+- **滚动与面板交互性能优化 (P1)**：移除顶栏无视觉收益却逐帧消耗 GPU 的 `backdrop-filter: blur`；移除 CSS 右端 `*` 通配符选择器；新增根节点 22 个 CSS 变量差量比对（`appliedCssVars`）；为想法划线图层添加 `contain: layout style`；取色器与浓度滑块改为 `requestAnimationFrame` 按帧合并更新；全量复用 `HTMLCollection` `O(1)` 判定阅读模式。
+- **健壮性、无障碍与多标签同步 (P2)**：新增 Webpack 5 `webpackChunk*` 前向兼容探测、多标签页 `storage` 实时同步、`@inject-into page` Violentmonkey 兼容声明、`localStorage.wrp_debug = '1'` 可选调试日志与 `status.perf` 耗时指标，以及设置面板 `role="dialog"` / `aria-pressed` / `prefers-reduced-motion` 无障碍支持。
+
 ## [1.0.1] - 2026-12-17
 
 ### Performance

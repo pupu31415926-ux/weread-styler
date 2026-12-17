@@ -1,6 +1,6 @@
 # weread-styler · 微信读书网页版样式与书友想法增强
 
-[![Version](https://img.shields.io/badge/version-1.0.1-1b88ee.svg)](https://github.com/pupu31415926-ux/weread-styler/releases)
+[![Version](https://img.shields.io/badge/version-1.0.2-1b88ee.svg)](https://github.com/pupu31415926-ux/weread-styler/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Tampermonkey](https://img.shields.io/badge/Tampermonkey-UserScript-00485B.svg)](https://www.tampermonkey.net/)
 
@@ -11,12 +11,12 @@
 ## 一键安装
 
 1. 确保浏览器已安装 [Tampermonkey（篡改猴）](https://www.tampermonkey.net/) 或 [Violentmonkey（暴力猴）](https://violentmonkey.github.io/) 扩展。
-   > **Chrome / Edge (Manifest V3) 提示**：首次使用 Tampermonkey 时，请在浏览器 `chrome://extensions/` 扩展管理页开启右上角 **「开发者模式」**（或在 Tampermonkey 详情中开启 **「允许运行用户脚本」**）。
+   > **Chrome / Edge (Manifest V3) 提示**：首次使用 Tampermonkey 时，请在浏览器 `chrome://extensions/` 扩展管理页开启右上角 **「开发者模式」**（或在 Tampermonkey 详情中开启 **「允许运行用户脚本」**）。若追求最佳首屏零闪烁体验，可在 Tampermonkey「设置 → 实验性 → 注入模式」中设为 **「即时 (Instant)」**。
 2. 点击下方链接即可自动弹出脚本安装界面：
 
    👉 **[点击一键安装 `weread-style-thoughts.user.js`](https://raw.githubusercontent.com/pupu31415926-ux/weread-styler/main/weread-style-thoughts.user.js)**
 
-3. 安装完成后，打开或刷新任意微信读书阅读页面（`https://weread.qq.com/web/reader/...`）即可生效。
+3. 安装完成后，从微信读书书架站内点击进入书籍或直接打开阅读页面（`https://weread.qq.com/web/reader/...`）即可生效。
 
 ---
 
