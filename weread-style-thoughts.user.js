@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         微信读书网页版样式与书友想法增强
 // @namespace    https://github.com/pupu31415926-ux/weread-styler
-// @version      1.0.2
+// @version      1.0.3
 // @description  调整微信读书网页版背景与文本配色（原生功能按钮同色系融合无断层）、滚动模式多档位/自定义阅读宽度、滚动模式下加载并交互书友想法
 // @author       pupu31415926-ux
 // @homepageURL  https://github.com/pupu31415926-ux/weread-styler
@@ -344,7 +344,7 @@
 
     return {
       isDark,
-      fgRgb,
+      fgRgb: fg,
       textSecRgb: {
         r: clampByte(textSecRgb.r),
         g: clampByte(textSecRgb.g),
@@ -1460,8 +1460,22 @@
   }
 
   // 若首屏即处于阅读页，在文档最早期立即注入基础样式变量，避免白屏闪烁 (FOUC)
-  if (isOnReaderRoute) {
-    applyThemeAndWidthVars({ redrawCanvas: false, relayoutWidth: false });
+  function applyInitialReaderStyles() {
+    if (isOnReaderRoute) {
+      applyThemeAndWidthVars({ redrawCanvas: false, relayoutWidth: false });
+    }
+  }
+
+  if (document.documentElement) {
+    applyInitialReaderStyles();
+  } else {
+    // document-start 可能早于 <html> 创建。只等待根节点，不推迟 Canvas 和 Webpack 拦截。
+    const rootObserver = new MutationObserver(() => {
+      if (!document.documentElement) return;
+      rootObserver.disconnect();
+      applyInitialReaderStyles();
+    });
+    rootObserver.observe(document, { childList: true });
   }
 
   // ==================== 5. Webpack 运行时轻量单次捕获与空闲懒解析 ====================
@@ -3519,7 +3533,7 @@
 
   // 公开轻量诊断接口，便于控制台验证运行状态与耗时指标
   window.__wrStyleThoughtsEnhancer = {
-    version: '1.0.2',
+    version: '1.0.3',
     get status() {
       return {
         route: isOnReaderRoute ? 'reader' : 'non-reader',
