@@ -1,6 +1,6 @@
 # weread-styler · 微信读书网页版样式与书友想法增强
 
-[![Version](https://img.shields.io/badge/version-1.0.0-1b88ee.svg)](https://github.com/pupu31415926-ux/weread-styler/releases)
+[![Version](https://img.shields.io/badge/version-1.0.1-1b88ee.svg)](https://github.com/pupu31415926-ux/weread-styler/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Tampermonkey](https://img.shields.io/badge/Tampermonkey-UserScript-00485B.svg)](https://www.tampermonkey.net/)
 

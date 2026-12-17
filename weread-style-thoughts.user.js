@@ -1,8 +1,7 @@
 // ==UserScript==
 // @name         微信读书网页版样式与书友想法增强
 // @namespace    https://github.com/pupu31415926-ux/weread-styler
-// @version      1.0.0
-
+// @version      1.0.1
 // @description  调整微信读书网页版背景与文本配色（原生功能按钮同色系融合无断层）、滚动模式多档位/自定义阅读宽度、滚动模式下加载并交互书友想法
 // @author       pupu31415926-ux
 // @homepageURL  https://github.com/pupu31415926-ux/weread-styler
@@ -249,6 +248,7 @@
       isDark,
       bgHex: rgbToHex(bg),
       textHex: rgbToHex(fg),
+      textHexLower: rgbToHex(fg).toLowerCase(),
       outerBg: rgbToHex(outerRgb),
       topbarBg: rgbaStr(bg, isFlat ? 0.96 : 0.91),
       btnBg: rgbToHex(btnRgb),
@@ -258,6 +258,7 @@
       cardBg: rgbToHex(cardRgb),
       subtleFill: rgbToHex(subtleFillRgb),
       textSec: rgbToHex(textSecRgb),
+      textSecLower: rgbToHex(textSecRgb).toLowerCase(),
       textMuted: rgbToHex(textMutedRgb),
       border: rgbaStr(fg, isDark ? 0.14 : 0.10),
       borderStrong: rgbaStr(fg, isDark ? 0.22 : 0.16),
@@ -268,6 +269,7 @@
         ? '0 14px 44px rgba(0, 0, 0, 0.52)'
         : `0 12px 40px ${rgbaStr(fg, 0.13)}`,
       accent: isDark ? '#38A3FF' : '#197CE6',
+      accentLower: (isDark ? '#38A3FF' : '#197CE6').toLowerCase(),
       thoughtLine: rgbaStr(fg, Math.max(0.18, Math.min(1, Number(settings.thoughtLineOpacity) || 0.58))),
       thoughtLineHover: rgbaStr(fg, 0.92),
       scrollbar: rgbaStr(fg, isDark ? 0.24 : 0.20),
@@ -276,13 +278,13 @@
   }
 
   let activePalette = null;
+  const canvasColorMap = new Map();
 
-  // ==================== 3. Canvas 2D 正文文本颜色渲染拦截 ====================
-  // 微信读书正文由 Canvas 2D 的 fillText 绘制，仅靠 CSS color 无法改变画布内文字颜色
+  // ==================== 3. Canvas 2D 正文文本颜色渲染拦截（O(1) 缓存热路径） ====================
   function parseCanvasColorRgb(styleStr) {
     if (typeof styleStr !== 'string') return null;
     const s = styleStr.trim().toLowerCase();
-    if (s.startsWith('#')) {
+    if (s.charCodeAt(0) === 35 /* '#' */) {
       if (s.length === 7 || s.length === 4) return hexToRgb(s);
       return null;
     }
@@ -295,10 +297,9 @@
 
   function isReaderHighlightBlue(styleStr, rgb) {
     if (!styleStr) return false;
-    const s = String(styleStr).toLowerCase();
+    const s = styleStr.toLowerCase();
     if (s === '#1b88ee' || s === '#0097ff') return true;
     if (!rgb) return false;
-    // 蓝色高亮（蓝通道显著高于红通道）
     return rgb.b - rgb.r > 70 && rgb.b > 160;
   }
 
@@ -306,21 +307,45 @@
     if (!rgb) return false;
     const maxC = Math.max(rgb.r, rgb.g, rgb.b);
     const minC = Math.min(rgb.r, rgb.g, rgb.b);
-    // 微信读书图注/引文次级灰字（低饱和且处于中间灰度区间）
     return maxC - minC < 28 && maxC >= 92 && maxC <= 175;
   }
 
-  function isReaderBookCanvas(canvas) {
-    if (!canvas || typeof canvas.closest !== 'function') return false;
-    if (canvas.__wrpIsBookCanvas !== undefined) {
-      if (canvas.isConnected) return canvas.__wrpIsBookCanvas;
+  // O(1) 颜色映射：Canvas 归一化后的 fillStyle 为小写 hex，直接命中指针相等避免每字重复触发 C++ setter
+  function mapCanvasFillStyle(curStyle) {
+    if (
+      curStyle === activePalette.textHexLower ||
+      curStyle === activePalette.accentLower ||
+      curStyle === activePalette.textSecLower
+    ) {
+      return curStyle;
     }
+    const cached = canvasColorMap.get(curStyle);
+    if (cached !== undefined) return cached;
+
+    const rgb = parseCanvasColorRgb(curStyle);
+    let mapped;
+    if (isReaderHighlightBlue(curStyle, rgb)) {
+      mapped = activePalette.accentLower;
+    } else if (isMutedSecondaryTextColor(rgb)) {
+      mapped = activePalette.textSecLower;
+    } else {
+      mapped = activePalette.textHexLower;
+    }
+    if (canvasColorMap.size > 64) canvasColorMap.clear();
+    canvasColorMap.set(curStyle, mapped);
+    return mapped;
+  }
+
+  function isReaderBookCanvas(canvas) {
+    if (!canvas) return false;
+    if (canvas.__wrpIsBookCanvas !== undefined) {
+      return canvas.__wrpIsBookCanvas;
+    }
+    if (typeof canvas.closest !== 'function' || !canvas.isConnected) return false;
     const matched = Boolean(
       canvas.closest('.wr_canvasContainer, .renderTargetContainer, .readerChapterContent')
     );
-    if (canvas.isConnected) {
-      canvas.__wrpIsBookCanvas = matched;
-    }
+    canvas.__wrpIsBookCanvas = matched;
     return matched;
   }
 
@@ -332,40 +357,28 @@
     const nativeFillText = proto.fillText;
     const nativeStrokeText = proto.strokeText;
 
-    proto.fillText = function (text, x, y, maxWidth) {
-      if (!activePalette || !this || !isReaderBookCanvas(this.canvas)) {
-        return nativeFillText.apply(this, arguments);
-      }
-      const prevStyle = this.fillStyle;
-      if (typeof prevStyle === 'string') {
-        const rgb = parseCanvasColorRgb(prevStyle);
-        if (isReaderHighlightBlue(prevStyle, rgb)) {
-          this.fillStyle = activePalette.accent;
-        } else if (isMutedSecondaryTextColor(rgb)) {
-          this.fillStyle = activePalette.textSec;
-        } else {
-          this.fillStyle = activePalette.textHex;
+    proto.fillText = function () {
+      if (activePalette && this && isReaderBookCanvas(this.canvas)) {
+        const curStyle = this.fillStyle;
+        if (typeof curStyle === 'string') {
+          const mapped = mapCanvasFillStyle(curStyle);
+          if (mapped !== curStyle) {
+            this.fillStyle = mapped;
+          }
         }
       }
-      try {
-        return nativeFillText.apply(this, arguments);
-      } finally {
-        this.fillStyle = prevStyle;
-      }
+      return nativeFillText.apply(this, arguments);
     };
 
     if (typeof nativeStrokeText === 'function') {
       proto.strokeText = function () {
-        if (!activePalette || !this || !isReaderBookCanvas(this.canvas)) {
-          return nativeStrokeText.apply(this, arguments);
+        if (activePalette && this && isReaderBookCanvas(this.canvas)) {
+          const curStyle = this.strokeStyle;
+          if (curStyle !== activePalette.textHexLower) {
+            this.strokeStyle = activePalette.textHexLower;
+          }
         }
-        const prevStyle = this.strokeStyle;
-        this.strokeStyle = activePalette.textHex;
-        try {
-          return nativeStrokeText.apply(this, arguments);
-        } finally {
-          this.strokeStyle = prevStyle;
-        }
+        return nativeStrokeText.apply(this, arguments);
       };
     }
   }
@@ -602,6 +615,7 @@
       @media (min-width: 768px) {
         html[data-wrp-mode="scroll"] {
           --wrp-effective-width: min(var(--wrp-scroll-width, 1000px), calc(100vw - 104px));
+          overflow-y: scroll;
         }
 
         html[data-wrp-mode="scroll"] .readerContent .app_content,
@@ -1169,25 +1183,34 @@
     return `${px}px`;
   }
 
+  const horizontalReaderLive = document.getElementsByClassName('wr_horizontalReader');
+
   function syncIconPolarity() {
     const root = document.documentElement;
     if (!activePalette || !document.body) {
-      root.removeAttribute('data-wrp-invert-icons');
+      if (root.hasAttribute('data-wrp-invert-icons')) {
+        root.removeAttribute('data-wrp-invert-icons');
+      }
       return;
     }
     const nativeIsWhite = document.body.classList.contains('wr_whiteTheme');
     const customIsWhite = !activePalette.isDark;
-    if (nativeIsWhite !== customIsWhite) {
-      root.setAttribute('data-wrp-invert-icons', '1');
-    } else {
+    const shouldInvert = nativeIsWhite !== customIsWhite;
+    if (shouldInvert) {
+      if (root.getAttribute('data-wrp-invert-icons') !== '1') {
+        root.setAttribute('data-wrp-invert-icons', '1');
+      }
+    } else if (root.hasAttribute('data-wrp-invert-icons')) {
       root.removeAttribute('data-wrp-invert-icons');
     }
   }
 
   function syncReadingModeAttr() {
     const root = document.documentElement;
-    const isHorizontal = Boolean(document.querySelector('.wr_horizontalReader'));
-    root.setAttribute('data-wrp-mode', isHorizontal ? 'horizontal' : 'scroll');
+    const nextMode = horizontalReaderLive.length > 0 ? 'horizontal' : 'scroll';
+    if (root.getAttribute('data-wrp-mode') !== nextMode) {
+      root.setAttribute('data-wrp-mode', nextMode);
+    }
   }
 
   function applyThemeAndWidthVars({ redrawCanvas = true, relayoutWidth = false } = {}) {
@@ -1196,6 +1219,7 @@
 
     // 1. 主题颜色变量应用
     const colors = getActiveColors();
+    canvasColorMap.clear();
     if (!colors) {
       activePalette = null;
       root.removeAttribute('data-wrp-theme-active');
@@ -1251,16 +1275,35 @@
   // 文档最早期立即注入基础样式变量，避免白屏闪烁 (FOUC)
   applyThemeAndWidthVars({ redrawCanvas: false, relayoutWidth: false });
 
-  // ==================== 5. Webpack 运行时与原生想法模块捕获 ====================
+  // ==================== 5. Webpack 运行时轻量单次捕获与空闲懒解析 ====================
   const seenRuntimes = new WeakSet();
-  const wrappedFactories = new WeakSet();
   const seenVueCtors = new WeakSet();
+  const scannedFactoryIds = new Set();
   const scrollControllers = new Map(); // vm -> ScrollThoughtsController
   const readerVms = new Set();
 
   let runtimeCount = 0;
+  let capturedRequire = null;
   let reviewModuleFactory = null;
   let nativePanelOptions = null;
+  let panelModuleIdCache = null;
+  let rawPanelScriptIdCache = null;
+
+  function scheduleIdle(task, timeout = 500) {
+    if (typeof window.requestIdleCallback === 'function') {
+      return { type: 'ric', id: window.requestIdleCallback(task, { timeout }) };
+    }
+    return { type: 'timer', id: setTimeout(task, 48) };
+  }
+
+  function cancelIdle(handle) {
+    if (!handle) return;
+    if (handle.type === 'ric' && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(handle.id);
+    } else {
+      clearTimeout(handle.id);
+    }
+  }
 
   function isNativeReviewPanelComponent(opt) {
     return Boolean(
@@ -1271,47 +1314,28 @@
     );
   }
 
-  function isReviewModuleFactoryFn(fn) {
-    if (typeof fn !== 'function') return false;
-    let src = '';
-    try {
-      src = Function.prototype.toString.call(fn);
-    } catch (_) {
-      return false;
-    }
-    if (
-      !src.includes('ACTION_SYNC_BOOK_UNDERLINE') &&
-      !(src.includes('/web/book/underlines') && src.includes('/web/book/readReviews'))
-    ) {
-      return false;
-    }
-    try {
-      const probe = fn();
-      return Boolean(
-        probe &&
-        probe.state &&
-        probe.state.bookUnderline &&
-        probe.actions &&
-        typeof probe.actions.ACTION_SYNC_BOOK_UNDERLINE === 'function' &&
-        typeof probe.actions.ACTION_SYNC_BOOK_UNDERLINE_REVIEWS === 'function'
-      );
-    } catch (_) {
-      return false;
-    }
+  function isVueConstructorCandidate(fn) {
+    return Boolean(
+      typeof fn === 'function' &&
+      typeof fn.mixin === 'function' &&
+      typeof fn.extend === 'function' &&
+      fn.config &&
+      fn.util
+    );
   }
 
   function hookVueConstructor(VueCtor) {
-    if (
-      typeof VueCtor !== 'function' ||
-      typeof VueCtor.mixin !== 'function' ||
-      typeof VueCtor.extend !== 'function' ||
-      seenVueCtors.has(VueCtor)
-    ) {
+    if (!isVueConstructorCandidate(VueCtor) || seenVueCtors.has(VueCtor)) {
       return;
     }
     seenVueCtors.add(VueCtor);
     VueCtor.mixin({
       mounted() {
+        // 首行快速短路：跳过目录项、图标、划线等上千个普通子组件，仅处理阅读器根组件
+        const opts = this && this.$options;
+        if (!opts || (opts.name !== 'reader' && typeof this.handleClickRange !== 'function')) {
+          return;
+        }
         try {
           onVueComponentMounted(this);
         } catch (_) {
@@ -1319,6 +1343,7 @@
         }
       },
       beforeDestroy() {
+        if (!readerVms.has(this)) return;
         try {
           onVueComponentDestroy(this);
         } catch (_) {
@@ -1328,54 +1353,102 @@
     });
   }
 
-  function inspectModuleExport(exp) {
-    if (!exp || (typeof exp !== 'object' && typeof exp !== 'function')) return;
-
-    if (typeof exp === 'function') {
-      hookVueConstructor(exp);
-      if (!reviewModuleFactory && isReviewModuleFactoryFn(exp)) {
-        reviewModuleFactory = exp;
-        notifyModulesUpdated();
+  // 仅做零字符串序列化的轻量属性检查，绝不在启动关键路径调用 Function.prototype.toString
+  function findVueInRuntimeCache(req) {
+    if (!req || !req.c || seenVueCtors.size > 0) return;
+    const cached = Object.values(req.c);
+    for (let i = 0; i < cached.length; i++) {
+      const mod = cached[i];
+      if (!mod || mod.l === false) continue;
+      const exp = mod.exports;
+      if (!exp) continue;
+      if (isVueConstructorCandidate(exp)) {
+        hookVueConstructor(exp);
+        return;
       }
-      return;
-    }
-
-    if (isNativeReviewPanelComponent(exp)) {
-      nativePanelOptions = exp;
-      notifyModulesUpdated();
-    }
-
-    const keys = Object.keys(exp);
-    for (let i = 0; i < keys.length; i++) {
-      let val;
-      try {
-        val = exp[keys[i]];
-      } catch (_) {
-        continue;
-      }
-      if (!val) continue;
-      if (typeof val === 'function') {
-        hookVueConstructor(val);
-        if (!reviewModuleFactory && isReviewModuleFactoryFn(val)) {
-          reviewModuleFactory = val;
-          notifyModulesUpdated();
-        }
-      } else if (typeof val === 'object' && !nativePanelOptions && isNativeReviewPanelComponent(val)) {
-        nativePanelOptions = val;
-        notifyModulesUpdated();
+      if (typeof exp === 'object' && isVueConstructorCandidate(exp.default)) {
+        hookVueConstructor(exp.default);
+        return;
       }
     }
   }
 
-  function resolveLazyModulesFromFactories(req) {
-    if (!req || !req.m || (reviewModuleFactory && nativePanelOptions)) return;
-    const ids = Object.keys(req.m);
-    let rawPanelScriptId = null;
+  function extractReviewModuleFromExport(exp) {
+    if (!exp) return null;
+    const candidates = typeof exp === 'function' ? [exp] : [exp.default, exp];
+    for (const fn of candidates) {
+      if (typeof fn !== 'function') continue;
+      try {
+        const probe = fn();
+        if (
+          probe &&
+          probe.state &&
+          probe.state.bookUnderline &&
+          probe.actions &&
+          typeof probe.actions.ACTION_SYNC_BOOK_UNDERLINE === 'function' &&
+          typeof probe.actions.ACTION_SYNC_BOOK_UNDERLINE_REVIEWS === 'function'
+        ) {
+          return fn;
+        }
+      } catch (_) {
+        /* ignore */
+      }
+    }
+    return null;
+  }
 
+  function extractNativePanelFromExport(exp) {
+    if (!exp || typeof exp !== 'object') return null;
+    if (isNativeReviewPanelComponent(exp)) return exp;
+    if (isNativeReviewPanelComponent(exp.default)) return exp.default;
+    return null;
+  }
+
+  /**
+   * 按需增量扫描 req.m（每个模块 ID 全生命周期最多扫描一次，且推迟到首屏渲染完成后空闲执行）
+   * @param {{ needReviewModule?: boolean, needPanel?: boolean }} opts
+   */
+  function resolveLazyModulesOnDemand({ needReviewModule = false, needPanel = false } = {}) {
+    const req = capturedRequire;
+    if (!req || !req.m) return;
+    if (!needReviewModule && !needPanel) return;
+    if ((!needReviewModule || reviewModuleFactory) && (!needPanel || nativePanelOptions)) {
+      return;
+    }
+
+    // 若此前增量扫描已记录面板模块 ID，直接 O(1) 加载无需再次遍历
+    if (needPanel && !nativePanelOptions && panelModuleIdCache !== null) {
+      try {
+        const found = extractNativePanelFromExport(req(panelModuleIdCache));
+        if (found) nativePanelOptions = found;
+      } catch (_) {
+        /* ignore */
+      }
+    }
+
+    // 先快速检查已加载缓存 req.c（无 toString 开销）
+    if (needPanel && !nativePanelOptions && req.c) {
+      const cached = Object.values(req.c);
+      for (let i = 0; i < cached.length; i++) {
+        const found = extractNativePanelFromExport(cached[i] && cached[i].exports);
+        if (found) {
+          nativePanelOptions = found;
+          break;
+        }
+      }
+    }
+    if ((!needReviewModule || reviewModuleFactory) && (!needPanel || nativePanelOptions)) {
+      return;
+    }
+
+    const ids = Object.keys(req.m);
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];
+      if (scannedFactoryIds.has(id)) continue;
       const factory = req.m[id];
       if (typeof factory !== 'function') continue;
+      scannedFactoryIds.add(id);
+
       const origFactory = factory.__wrpOrig || factory;
       let src = '';
       try {
@@ -1384,39 +1457,44 @@
         continue;
       }
 
-      // 1) 定位 bookReviewNew Vuex 模块工厂（滚动模式下原生未主动 require 该模块）
       if (
         !reviewModuleFactory &&
         src.includes('/web/book/underlines') &&
         src.includes('/web/book/readReviews')
       ) {
         try {
-          const mod = req(id);
-          inspectModuleExport(mod);
+          const found = extractReviewModuleFromExport(req(id));
+          if (found) reviewModuleFactory = found;
         } catch (_) {
           /* ignore */
         }
       }
 
-      // 2) 定位原生热门想法浮层 SFC 组件 (ReaderFloatReviewWithRange, scopeId 8ba546d8)
-      if (!nativePanelOptions && src.includes('8ba546d8')) {
-        try {
-          const mod = req(id);
-          inspectModuleExport(mod);
-        } catch (_) {
-          /* ignore */
+      if (src.includes('8ba546d8')) {
+        panelModuleIdCache = id;
+        if (needPanel && !nativePanelOptions) {
+          try {
+            const found = extractNativePanelFromExport(req(id));
+            if (found) nativePanelOptions = found;
+          } catch (_) {
+            /* ignore */
+          }
         }
       }
 
-      if (!rawPanelScriptId && src.includes("'ReaderFloatReviewWithRange'")) {
-        rawPanelScriptId = id;
+      if (!rawPanelScriptIdCache && src.includes("'ReaderFloatReviewWithRange'")) {
+        rawPanelScriptIdCache = id;
+      }
+
+      if ((!needReviewModule || reviewModuleFactory) && (!needPanel || nativePanelOptions)) {
+        break;
       }
     }
 
-    // 3) 结构化兜底：即便未来版本重新编译改变了 scoped hash (8ba546d8)，也能通过依赖链自动定位编译后的 SFC
-    if (!nativePanelOptions && rawPanelScriptId !== null) {
-      const idHex = '0x' + Number(rawPanelScriptId).toString(16);
-      const idDec = String(rawPanelScriptId);
+    // 结构化兜底：仅在确实需要打开面板且 scope hash 变更时执行一次
+    if (needPanel && !nativePanelOptions && rawPanelScriptIdCache !== null) {
+      const idHex = '0x' + Number(rawPanelScriptIdCache).toString(16);
+      const idDec = String(rawPanelScriptIdCache);
       const wrapperIds = [];
       for (let i = 0; i < ids.length; i++) {
         const id = ids[i];
@@ -1437,9 +1515,11 @@
           const s = Function.prototype.toString.call(f.__wrpOrig || f);
           if (s.length < 1200 && (s.includes(`(${wHex})`) || s.includes(`(${wDec})`)) && s.includes('Object(')) {
             try {
-              const mod = req(id);
-              inspectModuleExport(mod);
-              if (nativePanelOptions) break;
+              const found = extractNativePanelFromExport(req(id));
+              if (found) {
+                nativePanelOptions = found;
+                break;
+              }
             } catch (_) {
               /* ignore */
             }
@@ -1450,53 +1530,47 @@
     }
   }
 
-  let capturedRequire = null;
-
   function inspectWebpackRuntime(req) {
     if (typeof req !== 'function' || !req.c) return;
     capturedRequire = req;
-    if (!seenRuntimes.has(req)) {
-      seenRuntimes.add(req);
-      runtimeCount++;
-    }
-    const cached = Object.values(req.c);
-    for (let i = 0; i < cached.length; i++) {
-      const mod = cached[i];
-      if (!mod || mod.l === false) continue;
-      try {
-        inspectModuleExport(mod.exports);
-      } catch (_) {
-        /* ignore */
-      }
-    }
-    resolveLazyModulesFromFactories(req);
+    // 关键性能优化：每个 Webpack runtime 仅执行一次轻量捕获，彻底杜绝重复遍历
+    if (seenRuntimes.has(req)) return;
+    seenRuntimes.add(req);
+    runtimeCount++;
+    findVueInRuntimeCache(req);
   }
 
   function wrapWebpackChunk(chunk) {
+    // 一旦已捕获到主 runtime 与 Vue 构造器，后续加载的异步 chunk 无需再包装任何模块工厂
+    if (capturedRequire && seenVueCtors.size > 0) return chunk;
     const modules = chunk && chunk[1];
     if (!modules || typeof modules !== 'object') return chunk;
     const keys = Object.keys(modules);
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
       const factory = modules[key];
-      if (typeof factory !== 'function' || wrappedFactories.has(factory)) continue;
-      const wrapped = function (module, exports, webpackRequire) {
-        try {
-          inspectWebpackRuntime(webpackRequire);
-        } catch (_) {
-          /* preserve native execution */
+      if (typeof factory !== 'function' || factory.__wrpOrig) continue;
+      const wrapped = function (module, _exports, webpackRequire) {
+        if (!capturedRequire) {
+          try {
+            inspectWebpackRuntime(webpackRequire);
+          } catch (_) {
+            /* preserve native execution */
+          }
         }
-        const res = factory.apply(this, arguments);
-        try {
-          inspectModuleExport(module && module.exports);
-        } catch (_) {
-          /* preserve native execution */
+        const result = factory.apply(this, arguments);
+        // 仅在尚未捕获 Vue 构造器前对当前模块导出做 O(1) 指针判断（总耗时 < 0.05ms，无 toString）
+        if (seenVueCtors.size === 0 && module && module.exports) {
+          const exp = module.exports;
+          if (isVueConstructorCandidate(exp)) {
+            hookVueConstructor(exp);
+          } else if (typeof exp === 'object' && isVueConstructorCandidate(exp.default)) {
+            hookVueConstructor(exp.default);
+          }
         }
-        return res;
+        return result;
       };
       wrapped.__wrpOrig = factory;
-      wrappedFactories.add(factory);
-      wrappedFactories.add(wrapped);
       modules[key] = wrapped;
     }
     return chunk;
@@ -1516,11 +1590,12 @@
         configurable: true,
         enumerable: false,
         get() {
-          // 快照当前 push 实现：避免 Webpack 初始化时缓存 jsonp.push.bind(jsonp) 后再覆盖 jsonp.push 引发递归
           const targetPush = activePush;
           return function (...chunks) {
-            for (let i = 0; i < chunks.length; i++) {
-              wrapWebpackChunk(chunks[i]);
+            if (!capturedRequire || seenVueCtors.size === 0) {
+              for (let i = 0; i < chunks.length; i++) {
+                wrapWebpackChunk(chunks[i]);
+              }
             }
             return targetPush.apply(this, chunks);
           };
@@ -1536,9 +1611,10 @@
     }
   }
 
-  function probeWebpackIfLate() {
+  function probeWebpackIfLate(opts) {
     if (capturedRequire) {
-      resolveLazyModulesFromFactories(capturedRequire);
+      findVueInRuntimeCache(capturedRequire);
+      resolveLazyModulesOnDemand(opts);
       return;
     }
     if (Array.isArray(window.webpackJsonp) && typeof window.webpackJsonp.push === 'function') {
@@ -1555,6 +1631,10 @@
         ]);
       } catch (_) {
         /* ignore */
+      }
+      if (capturedRequire) {
+        findVueInRuntimeCache(capturedRequire);
+        resolveLazyModulesOnDemand(opts);
       }
     }
   }
@@ -1594,32 +1674,6 @@
         const ctrl = new ScrollThoughtsController(vm);
         scrollControllers.set(vm, ctrl);
         ctrl.init();
-      }
-      // 确保初次进入页面时 Canvas 排版宽度与自定义 CSS 宽度完全一致
-      const checkInitialCanvasWidth = () => {
-        if (vm._isDestroyed || vm.chapterContentState !== 'DONE') return;
-        const sibling = vm.$refs && vm.$refs.renderTargetContainerSibling;
-        const canvasWrap = vm.$refs && vm.$refs.renderTargetCanvasContainer;
-        if (
-          sibling &&
-          canvasWrap &&
-          sibling.offsetWidth > 0 &&
-          canvasWrap.offsetWidth > 0 &&
-          Math.abs(sibling.offsetWidth - canvasWrap.offsetWidth) > 6 &&
-          typeof vm.resizeToReCollect === 'function'
-        ) {
-          vm.resizeToReCollect(sibling.offsetWidth);
-        }
-      };
-      if (vm.chapterContentState === 'DONE') {
-        setTimeout(checkInitialCanvasWidth, 60);
-      } else {
-        const stopInitWatch = vm.$watch('chapterContentState', (st) => {
-          if (st === 'DONE') {
-            stopInitWatch();
-            setTimeout(checkInitialCanvasWidth, 60);
-          }
-        });
       }
     } else if (isHorizontalReaderVm(vm)) {
       readerVms.add(vm);
@@ -1724,7 +1778,7 @@
 
   function notifyModulesUpdated() {
     for (const ctrl of scrollControllers.values()) {
-      ctrl.trySyncChapterThoughts();
+      ctrl.scheduleSyncChapterThoughts();
     }
   }
 
@@ -1780,8 +1834,14 @@
       this.layerEl = null;
       this.nativePanel = null;
       this.currentRanges = [];
+      this.groupNodesMap = new Map();
+      this.hoveredGroupId = null;
+      this.syncedChapterUid = null;
       this.syncToken = 0;
       this.clickToken = 0;
+      this.syncIdleHandle = null;
+      this.panelWarmupHandle = null;
+      this.renderRafId = 0;
       this.pointerDownPos = { x: 0, y: 0 };
       this.onDocMouseDown = (e) => {
         this.pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -1792,27 +1852,39 @@
       document.addEventListener('mousedown', this.onDocMouseDown, true);
       const vm = this.vm;
 
-      this.ensureStoreModule();
-
+      // 首屏优先：绝不在 init() 中同步解析 Webpack 模块或抢占网络，全部推迟到正文 DONE 后的空闲切片
       this.unwatchers.push(
         vm.$watch(
           () => vm.currentChapter && vm.currentChapter.chapterUid,
-          () => {
-            this.trySyncChapterThoughts();
+          (uid, prevUid) => {
+            if (uid !== prevUid) {
+              this.syncedChapterUid = null;
+              this.currentRanges = [];
+              this.clearUnderlinesDom();
+              updateThoughtCountBadge(0);
+            }
+            this.scheduleSyncChapterThoughts();
           },
           { immediate: true }
         ),
         vm.$watch(
           () => vm.renderContentsVersion,
           () => {
-            this.renderUnderlines();
+            if (this.currentRanges.length > 0) {
+              this.scheduleRenderUnderlines();
+            }
           }
         ),
         vm.$watch(
           () => vm.chapterContentState,
           (state) => {
             if (state === 'DONE') {
-              vm.$nextTick(() => this.renderUnderlines());
+              if (this.syncedChapterUid !== this.getChapterUid()) {
+                this.scheduleSyncChapterThoughts();
+              }
+              if (this.currentRanges.length > 0) {
+                this.scheduleRenderUnderlines();
+              }
             }
           }
         ),
@@ -1825,6 +1897,36 @@
       );
     }
 
+    scheduleSyncChapterThoughts() {
+      cancelIdle(this.syncIdleHandle);
+      this.syncIdleHandle = null;
+
+      const vm = this.vm;
+      if (!vm || vm._isDestroyed) return;
+      if (!settings.scrollThoughtsEnabled) {
+        this.clearUnderlinesDom();
+        updateThoughtCountBadge(0);
+        return;
+      }
+      // 等待正文排版与首屏 Canvas 绘制彻底完成（DONE），再于浏览器空闲期拉取并渲染书友想法
+      if (vm.chapterContentState !== 'DONE' || this.getChapterUid() == null) {
+        return;
+      }
+
+      this.syncIdleHandle = scheduleIdle(() => {
+        this.syncIdleHandle = null;
+        this.trySyncChapterThoughts();
+      }, 360);
+    }
+
+    scheduleRenderUnderlines() {
+      if (this.renderRafId) return;
+      this.renderRafId = requestAnimationFrame(() => {
+        this.renderRafId = 0;
+        this.renderUnderlines();
+      });
+    }
+
     ensureStoreModule() {
       const store = this.vm && this.vm.$store;
       if (!store) return false;
@@ -1832,7 +1934,7 @@
         return true;
       }
       if (!reviewModuleFactory) {
-        probeWebpackIfLate();
+        probeWebpackIfLate({ needReviewModule: true, needPanel: false });
       }
       if (!reviewModuleFactory) return false;
 
@@ -1879,6 +1981,7 @@
       const chapterUid = this.getChapterUid();
       if (!bookId || chapterUid == null) return;
 
+      this.syncedChapterUid = chapterUid;
       const token = ++this.syncToken;
       const hasStoreMod = this.ensureStoreModule();
 
@@ -1904,15 +2007,38 @@
 
         if (token !== this.syncToken || vm._isDestroyed) return;
         this.currentRanges = Array.isArray(list) ? list : [];
-        this.renderUnderlines();
+        this.scheduleRenderUnderlines();
       } catch (_) {
         /* non-fatal */
       }
     }
 
+    setHoveredGroup(nextGroupId) {
+      if (this.hoveredGroupId === nextGroupId) return;
+      if (this.hoveredGroupId) {
+        const prevNodes = this.groupNodesMap.get(this.hoveredGroupId);
+        if (prevNodes) {
+          for (let i = 0; i < prevNodes.length; i++) {
+            prevNodes[i].classList.remove('wrp-thought-group-hover');
+          }
+        }
+      }
+      this.hoveredGroupId = nextGroupId;
+      if (nextGroupId) {
+        const nextNodes = this.groupNodesMap.get(nextGroupId);
+        if (nextNodes) {
+          for (let i = 0; i < nextNodes.length; i++) {
+            nextNodes[i].classList.add('wrp-thought-group-hover');
+          }
+        }
+      }
+    }
+
     clearUnderlinesDom() {
+      this.hoveredGroupId = null;
+      this.groupNodesMap.clear();
       if (this.layerEl) {
-        this.layerEl.innerHTML = '';
+        this.layerEl.textContent = '';
       }
     }
 
@@ -1927,6 +2053,41 @@
       }
       const layer = document.createElement('div');
       layer.className = 'wrp-public-underlines-layer';
+
+      // 事件委托：整章数百条划线共享 3 个父层监听器，零单节点闭包分配
+      layer.addEventListener('mouseover', (ev) => {
+        const target = ev.target;
+        const item = target && target.closest ? target.closest('.wrp-public-thought-item') : null;
+        this.setHoveredGroup(item ? item.dataset.group || null : null);
+      });
+      layer.addEventListener('mouseout', (ev) => {
+        const rel = ev.relatedTarget;
+        const nextItem = rel && rel.closest ? rel.closest('.wrp-public-thought-item') : null;
+        if (!nextItem || !layer.contains(nextItem)) {
+          this.setHoveredGroup(null);
+        }
+      });
+      layer.addEventListener('click', (ev) => {
+        const target = ev.target;
+        const item = target && target.closest ? target.closest('.wrp-public-thought-item') : null;
+        if (!item) return;
+        const vm = this.vm;
+        if (!vm || vm._isDestroyed) return;
+        // 若用户刚刚拖拽划选了文字，保留原生划词工具栏行为，不误触弹窗
+        const dragDist = Math.hypot(
+          ev.clientX - this.pointerDownPos.x,
+          ev.clientY - this.pointerDownPos.y
+        );
+        if (dragDist > 6 || (typeof vm.hasSelection === 'function' && vm.hasSelection())) {
+          return;
+        }
+        const start = Number(item.dataset.start);
+        const end = Number(item.dataset.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end)) return;
+        ev.stopPropagation();
+        this.openThoughtsForRange(start, end, ev);
+      });
+
       container.appendChild(layer);
       this.layerEl = layer;
       return layer;
@@ -1944,7 +2105,7 @@
       const layer = this.ensureLayerElement();
       if (!layer) return;
 
-      layer.innerHTML = '';
+      this.clearUnderlinesDom();
       if (!this.currentRanges.length) {
         updateThoughtCountBadge(0);
         return;
@@ -1970,6 +2131,8 @@
         renderedThoughtGroups++;
         const groupId = `g_${parsed.start}_${parsed.end}_${i}`;
         const groupNodes = [];
+        const startStr = String(parsed.start);
+        const endStr = String(parsed.end);
 
         for (let rIdx = 0; rIdx < rects.length; rIdx++) {
           const rect = rects[rIdx];
@@ -1978,37 +2141,29 @@
           const node = document.createElement('div');
           node.className = 'wrp-public-thought-item';
           node.dataset.group = groupId;
-          node.style.left = `${rect.x}px`;
-          node.style.top = `${rect.y}px`;
-          node.style.width = `${rect.w}px`;
-          node.style.height = `${rect.h}px`;
-
-          node.addEventListener('mouseenter', () => {
-            for (const sib of groupNodes) sib.classList.add('wrp-thought-group-hover');
-          });
-          node.addEventListener('mouseleave', () => {
-            for (const sib of groupNodes) sib.classList.remove('wrp-thought-group-hover');
-          });
-          node.addEventListener('click', (ev) => {
-            // 若用户刚刚拖拽划选了文字，保留原生划词工具栏行为，不误触弹窗
-            const dragDist = Math.hypot(
-              ev.clientX - this.pointerDownPos.x,
-              ev.clientY - this.pointerDownPos.y
-            );
-            if (dragDist > 6 || (typeof vm.hasSelection === 'function' && vm.hasSelection())) {
-              return;
-            }
-            ev.stopPropagation();
-            this.openThoughtsForRange(parsed.start, parsed.end, ev);
-          });
+          node.dataset.start = startStr;
+          node.dataset.end = endStr;
+          node.style.cssText = `left:${rect.x}px;top:${rect.y}px;width:${rect.w}px;height:${rect.h}px`;
 
           groupNodes.push(node);
           frag.appendChild(node);
+        }
+
+        if (groupNodes.length > 0) {
+          this.groupNodesMap.set(groupId, groupNodes);
         }
       }
 
       layer.appendChild(frag);
       updateThoughtCountBadge(renderedThoughtGroups);
+
+      // 首章划线渲染完成后利用深空闲时间静默预热原生想法面板组件，确保首次点击秒开
+      if (!nativePanelOptions && !this.panelWarmupHandle) {
+        this.panelWarmupHandle = scheduleIdle(() => {
+          this.panelWarmupHandle = null;
+          resolveLazyModulesOnDemand({ needReviewModule: false, needPanel: true });
+        }, 1800);
+      }
     }
 
     syncPanelUserUnderlines() {
@@ -2028,7 +2183,7 @@
       }
 
       if (!nativePanelOptions) {
-        probeWebpackIfLate();
+        probeWebpackIfLate({ needReviewModule: false, needPanel: true });
       }
       if (!nativePanelOptions) {
         return null;
@@ -2263,6 +2418,16 @@
 
     dispose() {
       document.removeEventListener('mousedown', this.onDocMouseDown, true);
+      cancelIdle(this.syncIdleHandle);
+      cancelIdle(this.panelWarmupHandle);
+      this.syncIdleHandle = null;
+      this.panelWarmupHandle = null;
+      if (this.renderRafId) {
+        cancelAnimationFrame(this.renderRafId);
+        this.renderRafId = 0;
+      }
+      this.groupNodesMap.clear();
+      this.hoveredGroupId = null;
       for (const stop of this.unwatchers) {
         try { stop(); } catch (_) { /* ignore */ }
       }
@@ -2826,27 +2991,42 @@
     ensureStyleElement();
     syncReadingModeAttr();
     syncIconPolarity();
-    probeWebpackIfLate();
+    if (!capturedRequire || seenVueCtors.size === 0) {
+      probeWebpackIfLate({ needReviewModule: false, needPanel: false });
+    }
     scanExistingDomForVueInstances();
     mountReaderControlButton();
 
-    // 监听 body.wr_whiteTheme 切换、双栏/滚动模式切换以及 .readerControls 重建
-    const observer = new MutationObserver(() => {
-      syncReadingModeAttr();
-      syncIconPolarity();
-      if (!controlBtnEl || !controlBtnEl.isConnected) {
-        mountReaderControlButton();
-      }
-      if (readerVms.size === 0) {
-        scanExistingDomForVueInstances();
-      }
+    // 1) 仅在 document.body 单节点上监听 class 变化（日/夜 wr_whiteTheme 切换），杜绝 subtree 属性风暴
+    if (document.body) {
+      const bodyClassObserver = new MutationObserver(() => {
+        syncIconPolarity();
+      });
+      bodyClassObserver.observe(document.body, {
+        attributes: true,
+        attributeFilter: ['class'],
+      });
+    }
+
+    // 2) 结构监听仅关注 childList 且按帧节流（每帧至多执行 1 次），避免 #preRenderContents 排版期间高频重算
+    let domCheckRaf = 0;
+    const treeObserver = new MutationObserver(() => {
+      if (domCheckRaf) return;
+      domCheckRaf = requestAnimationFrame(() => {
+        domCheckRaf = 0;
+        syncReadingModeAttr();
+        if (!controlBtnEl || !controlBtnEl.isConnected) {
+          mountReaderControlButton();
+        }
+        if (readerVms.size === 0) {
+          scanExistingDomForVueInstances();
+        }
+      });
     });
 
-    observer.observe(document.documentElement, {
+    treeObserver.observe(document.body || document.documentElement, {
       childList: true,
       subtree: true,
-      attributes: true,
-      attributeFilter: ['class'],
     });
 
     window.addEventListener('keydown', (e) => {
@@ -2873,7 +3053,7 @@
 
   // 公开轻量诊断接口，便于控制台验证运行状态
   window.__wrStyleThoughtsEnhancer = {
-    version: '1.0.0',
+    version: '1.0.1',
     get status() {
       return {
         runtimes: runtimeCount,

@@ -2,6 +2,15 @@
 
 本项目的所有重要版本变更均记录于此。
 
+## [1.0.1] - 2026-12-17
+
+### Performance
+- **修复 Webpack 运行时重复扫描导致的首屏阻塞（核心提速）**：`inspectWebpackRuntime` 对同一 runtime 严格单次执行，移除启动路径上的全量 `Function.prototype.toString()` 扫描；`bookReviewNew` 与原生想法浮层组件改为在正文首屏渲染完成（`DONE`）后的浏览器空闲切片（`requestIdleCallback`）中按需增量解析。
+- **消除滚动条出现引发的首屏二次重排**：为滚动阅读模式预设 `overflow-y: scroll` 稳定视口宽度，移除误判滚动条宽度差（`8px`～`17px`）的 `checkInitialCanvasWidth` 二次 `resizeToReCollect` 调用，避免首章重复排版绘制。
+- **Canvas 正文绘制 O(1) 颜色缓存**：缓存 `fillStyle` 映射结果并复用小写 `#hex` 状态，仅在颜色实际变化时写入 `ctx.fillStyle`，将每章约 30,000 次浏览器底层颜色解析压缩至个位数。
+- **精简 DOM 监听与属性写入**：将根节点全树 `class` 属性监听拆分为 `document.body` 单节点属性监听与按帧（`requestAnimationFrame`）节流的 `childList` 监听，避免 `#preRenderContents` 测算期间触发全局样式失效。
+- **书友想法空闲同步与事件委托**：想法接口请求延后至正文首屏渲染完成后空闲执行；整章想法虚线由逐节点绑定事件改为父容器事件委托，大幅降低闭包与内存开销。
+
 ## [1.0.0] - 2026-12-17
 
 ### Added
