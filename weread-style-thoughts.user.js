@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         微信读书网页版样式与书友想法增强
 // @namespace    https://github.com/pupu31415926-ux/weread-styler
-// @version      1.0.3
+// @version      1.0.4
 // @description  调整微信读书网页版背景与文本配色（原生功能按钮同色系融合无断层）、滚动模式多档位/自定义阅读宽度、滚动模式下加载并交互书友想法
 // @author       pupu31415926-ux
 // @homepageURL  https://github.com/pupu31415926-ux/weread-styler
@@ -56,10 +56,15 @@
 
   function isReaderRoutePath(pathname) {
     const p = typeof pathname === 'string' ? pathname : window.location.pathname;
-    return /^\/web\/(?:mp\/|app)?reader\//.test(p);
+    return /^\/web\/(?:mp\/|app\/)?reader(?:\/|$)/.test(p);
+  }
+
+  function getReaderRouteKey() {
+    return `${window.location.pathname}${window.location.search || ''}`;
   }
 
   let isOnReaderRoute = isReaderRoutePath();
+  let readerRouteKey = isOnReaderRoute ? getReaderRouteKey() : '';
 
   // ==================== 1. 预设主题与宽度配置 ====================
   const THEME_PRESETS = [
@@ -213,6 +218,7 @@
   }
 
   let saveTimer = 0;
+  let flushPendingColorInput = null;
 
   function flushSaveSettings() {
     if (saveTimer) {
@@ -239,6 +245,7 @@
   }
 
   window.addEventListener('pagehide', () => {
+    if (typeof flushPendingColorInput === 'function') flushPendingColorInput();
     if (saveTimer) flushSaveSettings();
   });
 
@@ -390,9 +397,21 @@
     if (typeof styleStr !== 'string') return null;
     const s = styleStr.trim().toLowerCase();
     if (s.charCodeAt(0) === 35 /* '#' */) {
-      if (s.length === 7 || s.length === 4) {
-        const rgb = hexToRgb(s);
-        return { r: rgb.r, g: rgb.g, b: rgb.b, a: 1 };
+      if (s.length === 7 || s.length === 4 || s.length === 5) {
+        const clean = s.slice(1);
+        const short = clean.length === 3 || clean.length === 4;
+        const component = (index) => {
+          const value = clean[index];
+          return parseInt(short ? value + value : clean.slice(index * 2, index * 2 + 2), 16);
+        };
+        const rgb = {
+          r: component(0),
+          g: component(1),
+          b: component(2),
+        };
+        const alpha = clean.length === 4 ? component(3) / 255 : 1;
+        if (![rgb.r, rgb.g, rgb.b, alpha].every(Number.isFinite)) return null;
+        return { ...rgb, a: alpha };
       }
       if (s.length === 9) {
         const rgb = hexToRgb(s.slice(0, 7));
@@ -401,7 +420,7 @@
       }
       return null;
     }
-    const m = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?/);
+    const m = s.match(/^rgba?\(\s*(\d+)(?:\s*,\s*|\s+)(\d+)(?:\s*,\s*|\s+)(\d+)(?:\s*[,\/]\s*|\s*\/\s*)?([0-9.]+)?\s*\)?$/);
     if (m) {
       const a = m[4] !== undefined ? Math.max(0, Math.min(1, Number(m[4]))) : 1;
       return {
@@ -459,14 +478,15 @@
 
   function isReaderBookCanvas(canvas) {
     if (!canvas) return false;
-    if (canvas.__wrpIsBookCanvas !== undefined) {
-      return canvas.__wrpIsBookCanvas;
-    }
     if (typeof canvas.closest !== 'function' || !canvas.isConnected) return false;
+    // 只缓存正命中。阅读器会复用 Canvas，负缓存可能让它移入阅读器后永久漏拦截。
+    if (canvas.__wrpIsBookCanvas === true) {
+      return true;
+    }
     const matched = Boolean(
       canvas.closest('.wr_canvasContainer, .renderTargetContainer, .readerChapterContent')
     );
-    canvas.__wrpIsBookCanvas = matched;
+    if (matched) canvas.__wrpIsBookCanvas = true;
     return matched;
   }
 
@@ -479,12 +499,16 @@
     const nativeStrokeText = proto.strokeText;
 
     proto.fillText = function () {
+      let previousStyle = null;
+      let changed = false;
       if (isOnReaderRoute && activePalette && this && isReaderBookCanvas(this.canvas)) {
         const curStyle = this.fillStyle;
         if (typeof curStyle === 'string') {
           const mapped = mapCanvasFillStyle(curStyle);
           if (mapped !== curStyle) {
+            previousStyle = curStyle;
             this.fillStyle = mapped;
+            changed = true;
             const actual = this.fillStyle;
             if (actual !== mapped) {
               canvasColorMap.set(actual, actual);
@@ -493,18 +517,33 @@
           }
         }
       }
-      return nativeFillText.apply(this, arguments);
+      try {
+        return nativeFillText.apply(this, arguments);
+      } finally {
+        if (changed) this.fillStyle = previousStyle;
+      }
     };
 
     if (typeof nativeStrokeText === 'function') {
       proto.strokeText = function () {
+        let previousStyle = null;
+        let changed = false;
         if (isOnReaderRoute && activePalette && this && isReaderBookCanvas(this.canvas)) {
           const curStyle = this.strokeStyle;
-          if (curStyle !== activePalette.textHexLower) {
-            this.strokeStyle = activePalette.textHexLower;
+          if (typeof curStyle === 'string') {
+            const mapped = mapCanvasFillStyle(curStyle);
+            if (mapped !== curStyle) {
+              previousStyle = curStyle;
+              this.strokeStyle = mapped;
+              changed = true;
+            }
           }
         }
-        return nativeStrokeText.apply(this, arguments);
+        try {
+          return nativeStrokeText.apply(this, arguments);
+        } finally {
+          if (changed) this.strokeStyle = previousStyle;
+        }
       };
     }
   }
@@ -1452,7 +1491,7 @@
     syncReadingModeAttr();
 
     if (redrawCanvas) {
-      repaintAllReaderCanvases();
+      scheduleCanvasRepaint();
     }
     if (relayoutWidth) {
       triggerScrollReaderRelayout();
@@ -1481,7 +1520,10 @@
   // ==================== 5. Webpack 运行时轻量单次捕获与空闲懒解析 ====================
   const seenRuntimes = new WeakSet();
   const seenVueCtors = new WeakSet();
-  const scannedFactoryIds = new Set();
+  let hasVueCtor = false;
+  let scannedRuntime = null;
+  let scannedFactoryIds = new Set();
+  let factorySourceCache = new Map();
   const scrollControllers = new Map(); // vm -> ScrollThoughtsController
   const readerVms = new Set();
 
@@ -1532,6 +1574,7 @@
       return;
     }
     seenVueCtors.add(VueCtor);
+    hasVueCtor = true;
     VueCtor.mixin({
       mounted() {
         // 首行快速短路：跳过目录项、图标、划线等上千个普通子组件，仅处理阅读器根组件
@@ -1558,7 +1601,7 @@
 
   // 仅做零字符串序列化的轻量属性检查，绝不在启动关键路径调用 Function.prototype.toString
   function findVueInRuntimeCache(req) {
-    if (!req || !req.c || seenVueCtors.size > 0) return;
+    if (!req || !req.c || hasVueCtor) return;
     const cached = Object.values(req.c);
     for (let i = 0; i < cached.length; i++) {
       const mod = cached[i];
@@ -1614,12 +1657,23 @@
   function resolveLazyModulesOnDemand({ needReviewModule = false, needPanel = false } = {}) {
     const req = capturedRequire;
     if (!req || !req.m) return;
+    if (scannedRuntime !== req) {
+      scannedRuntime = req;
+      scannedFactoryIds = new Set();
+      factorySourceCache = new Map();
+    }
     if (!needReviewModule && !needPanel) return;
     if ((!needReviewModule || reviewModuleFactory) && (!needPanel || nativePanelOptions)) {
       return;
     }
 
     const t0 = nowMs();
+    if (needPanel && !nativePanelOptions && t0 - (resolveLazyModulesOnDemand.lastPanelAttempt || -Infinity) < 1500) {
+      return;
+    }
+    if (needPanel && !nativePanelOptions) {
+      resolveLazyModulesOnDemand.lastPanelAttempt = t0;
+    }
     try {
       // 若此前增量扫描已记录面板模块 ID，直接 O(1) 加载无需再次遍历
       if (needPanel && !nativePanelOptions && panelModuleIdCache !== null) {
@@ -1652,8 +1706,6 @@
         if (scannedFactoryIds.has(id)) continue;
         const factory = req.m[id];
         if (typeof factory !== 'function') continue;
-        scannedFactoryIds.add(id);
-
         const origFactory = factory.__wrpOrig || factory;
         let src = '';
         try {
@@ -1661,6 +1713,8 @@
         } catch (_) {
           continue;
         }
+        scannedFactoryIds.add(id);
+        factorySourceCache.set(id, src);
 
         if (
           !reviewModuleFactory &&
@@ -1703,9 +1757,7 @@
         const wrapperIds = [];
         for (let i = 0; i < ids.length; i++) {
           const id = ids[i];
-          const f = req.m[id];
-          if (typeof f !== 'function') continue;
-          const s = Function.prototype.toString.call(f.__wrpOrig || f);
+          const s = factorySourceCache.get(id) || '';
           if (s.length < 900 && (s.includes(`(${idHex})`) || s.includes(`(${idDec})`))) {
             wrapperIds.push(id);
           }
@@ -1715,9 +1767,7 @@
           const wDec = String(wid);
           for (let i = 0; i < ids.length; i++) {
             const id = ids[i];
-            const f = req.m[id];
-            if (typeof f !== 'function') continue;
-            const s = Function.prototype.toString.call(f.__wrpOrig || f);
+            const s = factorySourceCache.get(id) || '';
             if (s.length < 1200 && (s.includes(`(${wHex})`) || s.includes(`(${wDec})`)) && s.includes('Object(')) {
               try {
                 const found = extractNativePanelFromExport(req(id));
@@ -1750,7 +1800,7 @@
 
   function wrapWebpackChunk(chunk) {
     // 一旦已捕获到主 runtime 与 Vue 构造器，后续加载的异步 chunk 无需再包装任何模块工厂
-    if (capturedRequire && seenVueCtors.size > 0) return chunk;
+    if (capturedRequire && hasVueCtor) return chunk;
     const modules = chunk && chunk[1];
     if (!modules || typeof modules !== 'object') return chunk;
     const keys = Object.keys(modules);
@@ -1768,7 +1818,7 @@
         }
         const result = factory.apply(this, arguments);
         // 仅在尚未捕获 Vue 构造器前对当前模块导出做 O(1) 指针判断（总耗时 < 0.05ms，无 toString）
-        if (seenVueCtors.size === 0 && module && module.exports) {
+        if (!hasVueCtor && module && module.exports) {
           const exp = module.exports;
           if (isVueConstructorCandidate(exp)) {
             hookVueConstructor(exp);
@@ -1801,7 +1851,7 @@
         get() {
           const targetPush = activePush;
           return function (...chunks) {
-            if (!capturedRequire || seenVueCtors.size === 0) {
+            if (!capturedRequire || !hasVueCtor) {
               for (let i = 0; i < chunks.length; i++) {
                 wrapWebpackChunk(chunks[i]);
               }
@@ -1953,9 +2003,26 @@
     });
   }
 
+  let canvasRepaintRaf = 0;
+
+  function scheduleCanvasRepaint() {
+    if (canvasRepaintRaf || !isOnReaderRoute) return;
+    canvasRepaintRaf = requestAnimationFrame(() => {
+      canvasRepaintRaf = 0;
+      if (isOnReaderRoute) repaintAllReaderCanvases();
+    });
+  }
+
+  function cancelCanvasRepaint() {
+    if (!canvasRepaintRaf) return;
+    cancelAnimationFrame(canvasRepaintRaf);
+    canvasRepaintRaf = 0;
+  }
+
   function repaintAllReaderCanvases() {
     scanExistingDomForVueInstances();
-    for (const vm of readerVms) {
+    const repaintSet = new Set(readerVms);
+    for (const vm of repaintSet) {
       if (!vm || vm._isDestroyed) continue;
       try {
         if (typeof vm.clearDrawTexts === 'function' && typeof vm.drawSomeTexts === 'function') {
@@ -1977,6 +2044,8 @@
       scanExistingDomForVueInstances();
       for (const vm of readerVms) {
         if (!isScrollReaderVm(vm) || vm.chapterContentState !== 'DONE') continue;
+        const ctrl = scrollControllers.get(vm);
+        if (ctrl) ctrl.invalidateGeometryCache();
         const sibling = vm.$refs && vm.$refs.renderTargetContainerSibling;
         if (!sibling || typeof vm.resizeToReCollect !== 'function') continue;
 
@@ -1995,6 +2064,7 @@
           const newWidth = sibling.offsetWidth;
           if (!newWidth) return;
           vm.resizeToReCollect(newWidth);
+          if (ctrl) ctrl.invalidateGeometryCache();
           if (savedOffset !== null && typeof vm.scrollTo === 'function') {
             const unwatch = vm.$watch(
               'chapterContentState',
@@ -2071,6 +2141,12 @@
     return inner.start >= outer.start && inner.end <= outer.end;
   }
 
+  const globalPointerDownPos = { x: 0, y: 0 };
+  document.addEventListener('mousedown', (e) => {
+    globalPointerDownPos.x = e.clientX;
+    globalPointerDownPos.y = e.clientY;
+  }, true);
+
   class ScrollThoughtsController {
     constructor(vm) {
       this.vm = vm;
@@ -2086,14 +2162,16 @@
       this.syncIdleHandle = null;
       this.panelWarmupHandle = null;
       this.renderRafId = 0;
-      this.pointerDownPos = { x: 0, y: 0 };
-      this.onDocMouseDown = (e) => {
-        this.pointerDownPos = { x: e.clientX, y: e.clientY };
-      };
+      this.syncAbortController = null;
+      this.clickAbortController = null;
+      this.syncRequestKey = null;
+      this.disposed = false;
+      this.contentObjsCacheKey = null;
+      this.contentObjsCache = [];
+      this.rangeRectsCache = new Map();
     }
 
     init() {
-      document.addEventListener('mousedown', this.onDocMouseDown, true);
       const vm = this.vm;
 
       // 首屏优先：绝不在 init() 中同步解析 Webpack 模块或抢占网络，全部推迟到正文 DONE 后的空闲切片
@@ -2102,8 +2180,13 @@
           () => vm.currentChapter && vm.currentChapter.chapterUid,
           (uid, prevUid) => {
             if (uid !== prevUid) {
+              this.syncToken++;
+              this.syncAbortController?.abort();
+              this.syncAbortController = null;
+              this.syncRequestKey = null;
               this.syncedChapterUid = null;
               this.currentRanges = [];
+              this.invalidateGeometryCache();
               this.clearUnderlinesDom();
               updateThoughtCountBadge(0);
             }
@@ -2114,6 +2197,7 @@
         vm.$watch(
           () => vm.renderContentsVersion,
           () => {
+            this.invalidateGeometryCache();
             if (this.currentRanges.length > 0) {
               this.scheduleRenderUnderlines();
             }
@@ -2146,7 +2230,7 @@
       this.syncIdleHandle = null;
 
       const vm = this.vm;
-      if (!vm || vm._isDestroyed) return;
+      if (this.disposed || !vm || vm._isDestroyed) return;
       if (!settings.scrollThoughtsEnabled) {
         this.clearUnderlinesDom();
         updateThoughtCountBadge(0);
@@ -2164,7 +2248,7 @@
     }
 
     scheduleRenderUnderlines() {
-      if (this.renderRafId) return;
+      if (this.disposed || this.renderRafId) return;
       this.renderRafId = requestAnimationFrame(() => {
         this.renderRafId = 0;
         this.renderUnderlines();
@@ -2205,15 +2289,39 @@
       );
     }
 
-    async fetchUnderlinesFallback(bookId, chapterUid) {
+    getRequestKey() {
+      const vm = this.vm;
+      const chapterUid = this.getChapterUid();
+      return vm && vm.bookId && chapterUid != null ? `${vm.bookId}|${chapterUid}` : null;
+    }
+
+    invalidateGeometryCache() {
+      this.contentObjsCacheKey = null;
+      this.contentObjsCache = [];
+      this.rangeRectsCache.clear();
+    }
+
+    getContentObjsCached() {
+      const vm = this.vm;
+      const key = `${this.getRequestKey() || ''}|${vm && vm.renderContentsVersion || ''}`;
+      if (this.contentObjsCacheKey !== key) {
+        this.contentObjsCacheKey = key;
+        this.contentObjsCache = extractScrollContentObjs(vm);
+        this.rangeRectsCache.clear();
+      }
+      return this.contentObjsCache;
+    }
+
+    async fetchUnderlinesFallback(bookId, chapterUid, signal) {
       const url = `/web/book/underlines?bookId=${encodeURIComponent(bookId)}&chapterUid=${encodeURIComponent(chapterUid)}`;
-      const resp = await fetch(url, { credentials: 'same-origin' });
+      const resp = await fetch(url, { credentials: 'same-origin', signal });
+      if (!resp.ok) throw new Error(`underlines HTTP ${resp.status}`);
       const json = await resp.json();
       return (json && json.data && Array.isArray(json.data.underlines)) ? json.data.underlines : [];
     }
 
     async trySyncChapterThoughts() {
-      if (!settings.scrollThoughtsEnabled) {
+      if (this.disposed || !settings.scrollThoughtsEnabled) {
         this.clearUnderlinesDom();
         updateThoughtCountBadge(0);
         return;
@@ -2225,9 +2333,17 @@
       const chapterUid = this.getChapterUid();
       if (!bookId || chapterUid == null) return;
 
-      this.syncedChapterUid = chapterUid;
+      const requestKey = `${bookId}|${chapterUid}`;
+      if (this.syncedChapterUid === chapterUid && this.syncRequestKey === null) return;
+      if (this.syncRequestKey === requestKey) return;
+      this.syncAbortController?.abort();
+      this.syncAbortController = new AbortController();
+      this.syncRequestKey = requestKey;
       const token = ++this.syncToken;
       const hasStoreMod = this.ensureStoreModule();
+      const syncController = this.syncAbortController;
+      const signal = syncController.signal;
+      const syncTimeoutId = setTimeout(() => syncController.abort(), 12000);
 
       const t0 = nowMs();
       try {
@@ -2247,15 +2363,24 @@
               vm.$store.state.bookReviewNew.bookUnderline.listByChapter[chapterUid]) ||
             [];
         } else {
-          list = await this.fetchUnderlinesFallback(bookId, chapterUid);
+          list = await this.fetchUnderlinesFallback(bookId, chapterUid, signal);
         }
 
-        if (token !== this.syncToken || vm._isDestroyed) return;
+        if (token !== this.syncToken || vm._isDestroyed || this.disposed || this.getRequestKey() !== requestKey) return;
+        this.syncedChapterUid = chapterUid;
         this.currentRanges = Array.isArray(list) ? list : [];
         this.scheduleRenderUnderlines();
       } catch (err) {
-        debugLog('trySyncChapterThoughts:error', err);
+        if (token === this.syncToken && err && err.name !== 'AbortError') {
+          this.syncedChapterUid = null;
+          debugLog('trySyncChapterThoughts:error', err);
+        }
       } finally {
+        clearTimeout(syncTimeoutId);
+        if (token === this.syncToken) {
+          this.syncRequestKey = null;
+          this.syncAbortController = null;
+        }
         perfStats.lastSyncMs = Number((nowMs() - t0).toFixed(2));
       }
     }
@@ -2298,6 +2423,7 @@
       if (this.layerEl && this.layerEl.isConnected) {
         this.layerEl.remove();
       }
+      this.invalidateGeometryCache();
       const layer = document.createElement('div');
       layer.className = 'wrp-public-underlines-layer';
 
@@ -2322,8 +2448,8 @@
         if (!vm || vm._isDestroyed) return;
         // 若用户刚刚拖拽划选了文字，保留原生划词工具栏行为，不误触弹窗
         const dragDist = Math.hypot(
-          ev.clientX - this.pointerDownPos.x,
-          ev.clientY - this.pointerDownPos.y
+          ev.clientX - globalPointerDownPos.x,
+          ev.clientY - globalPointerDownPos.y
         );
         if (dragDist > 6 || (typeof vm.hasSelection === 'function' && vm.hasSelection())) {
           return;
@@ -2359,21 +2485,30 @@
       }
 
       const t0 = nowMs();
-      const contentObjs = extractScrollContentObjs(vm);
+      const contentObjs = this.getContentObjsCached();
       if (!contentObjs.length) return;
 
       const frag = document.createDocumentFragment();
       let renderedThoughtGroups = 0;
+      const seenRangeKeys = new Set();
+      const geometryKey = this.contentObjsCacheKey || '';
 
       for (let i = 0; i < this.currentRanges.length; i++) {
         const item = this.currentRanges[i];
         const parsed = parseRangeStr(item && item.range);
         if (!parsed) continue;
+        const rangeKey = `${geometryKey}|${parsed.start}-${parsed.end}`;
+        if (seenRangeKeys.has(rangeKey)) continue;
+        seenRangeKeys.add(rangeKey);
 
         const subObjs = vm.findObjsInOffsetRange(contentObjs, parsed.start, parsed.end);
         if (!subObjs || !subObjs.length) continue;
 
-        const rects = vm.getRectsByContentObjs(subObjs);
+        let rects = this.rangeRectsCache.get(rangeKey);
+        if (!rects) {
+          rects = vm.getRectsByContentObjs(subObjs);
+          this.rangeRectsCache.set(rangeKey, Array.isArray(rects) ? rects : []);
+        }
         if (!rects || !rects.length) continue;
 
         renderedThoughtGroups++;
@@ -2384,14 +2519,22 @@
 
         for (let rIdx = 0; rIdx < rects.length; rIdx++) {
           const rect = rects[rIdx];
-          if (!rect || rect.w <= 0 || rect.h <= 0) continue;
+          if (!rect) continue;
+          const x = Number(rect.x);
+          const y = Number(rect.y);
+          const w = Number(rect.w);
+          const h = Number(rect.h);
+          if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
 
           const node = document.createElement('div');
           node.className = 'wrp-public-thought-item';
           node.dataset.group = groupId;
           node.dataset.start = startStr;
           node.dataset.end = endStr;
-          node.style.cssText = `left:${rect.x}px;top:${rect.y}px;width:${rect.w}px;height:${rect.h}px`;
+          node.style.left = `${x}px`;
+          node.style.top = `${y}px`;
+          node.style.width = `${w}px`;
+          node.style.height = `${h}px`;
 
           groupNodes.push(node);
           frag.appendChild(node);
@@ -2510,13 +2653,13 @@
 
     async openThoughtsForRange(start, end, clickEvent) {
       const vm = this.vm;
-      if (!vm || vm._isDestroyed) return;
+      if (this.disposed || !vm || vm._isDestroyed) return;
       const chapterUid = this.getChapterUid();
       if (chapterUid == null) return;
 
       const panel = this.ensureNativeReviewPanel();
 
-      const contentObjs = extractScrollContentObjs(vm);
+      const contentObjs = this.getContentObjsCached();
       const subObjs = vm.findObjsInOffsetRange(contentObjs, start, end);
       if (!subObjs || !subObjs.length) return;
 
@@ -2573,6 +2716,11 @@
       };
 
       const reqToken = ++this.clickToken;
+      this.clickAbortController?.abort();
+      this.clickAbortController = new AbortController();
+      const clickController = this.clickAbortController;
+      const clickSignal = clickController.signal;
+      const clickTimeoutId = setTimeout(() => clickController.abort(), 15000);
       const rangeStr = `${start}-${end}`;
       let toastTimer = setTimeout(() => {
         if (typeof vm.$toast === 'function') vm.$toast('加载想法中...', 15000);
@@ -2590,6 +2738,7 @@
           const resp = await fetch('/web/book/readReviews', {
             method: 'POST',
             credentials: 'same-origin',
+            signal: clickSignal,
             headers: { 'Content-Type': 'application/json;charset=UTF-8' },
             body: JSON.stringify({
               bookId: vm.bookId,
@@ -2597,6 +2746,7 @@
               reviews: [{ range: rangeStr, maxIdx: 0, count: 30, synckey: 0 }],
             }),
           });
+          if (!resp.ok) throw new Error(`readReviews HTTP ${resp.status}`);
           const json = await resp.json();
           data = (json && json.data && json.data.reviews && json.data.reviews[0]) || {};
         }
@@ -2658,15 +2808,27 @@
             },
           });
         }
-      } catch (_) {
+      } catch (err) {
         clearTimeout(toastTimer);
         if (typeof vm.$hideToast === 'function') vm.$hideToast();
-        if (typeof vm.$toast === 'function') vm.$toast('加载书友想法失败，请稍后重试');
+        if (reqToken === this.clickToken && (!err || err.name !== 'AbortError') && typeof vm.$toast === 'function') {
+          vm.$toast('加载书友想法失败，请稍后重试');
+        }
+      } finally {
+        clearTimeout(clickTimeoutId);
+        if (reqToken === this.clickToken) this.clickAbortController = null;
       }
     }
 
     dispose() {
-      document.removeEventListener('mousedown', this.onDocMouseDown, true);
+      this.disposed = true;
+      this.syncToken++;
+      this.clickToken++;
+      this.syncAbortController?.abort();
+      this.clickAbortController?.abort();
+      this.syncAbortController = null;
+      this.clickAbortController = null;
+      this.syncRequestKey = null;
       cancelIdle(this.syncIdleHandle);
       cancelIdle(this.panelWarmupHandle);
       this.syncIdleHandle = null;
@@ -2677,6 +2839,7 @@
       }
       this.groupNodesMap.clear();
       this.hoveredGroupId = null;
+      this.invalidateGeometryCache();
       for (const stop of this.unwatchers) {
         try { stop(); } catch (_) { /* ignore */ }
       }
@@ -2841,10 +3004,26 @@
     if (!panelEl || !controlBtnEl) return;
     const rect = controlBtnEl.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
+    let panelWidth = panelEl.offsetWidth;
+    let panelHeight = panelEl.offsetHeight;
+    if (!panelWidth || !panelHeight) {
+      const previousVisibility = panelEl.style.visibility;
+      const previousDisplay = panelEl.style.display;
+      panelEl.style.visibility = 'hidden';
+      panelEl.style.display = 'block';
+      panelWidth = panelEl.offsetWidth;
+      panelHeight = panelEl.offsetHeight;
+      panelEl.style.display = previousDisplay;
+      panelEl.style.visibility = previousVisibility;
+    }
+    panelWidth = panelWidth || Math.min(356, Math.max(0, window.innerWidth - 28));
+    panelHeight = panelHeight || Math.max(0, window.innerHeight - 88);
     const rightSpace = window.innerWidth - rect.left + 14;
-    const bottomSpace = Math.max(20, window.innerHeight - rect.bottom);
-    panelEl.style.right = `${Math.max(14, rightSpace)}px`;
-    panelEl.style.bottom = `${Math.min(window.innerHeight - 120, bottomSpace)}px`;
+    const bottomSpace = Math.max(14, window.innerHeight - rect.bottom);
+    const maxRight = Math.max(14, window.innerWidth - panelWidth - 14);
+    const maxBottom = Math.max(14, window.innerHeight - panelHeight - 14);
+    panelEl.style.right = `${Math.min(maxRight, Math.max(14, rightSpace))}px`;
+    panelEl.style.bottom = `${Math.min(maxBottom, Math.max(14, bottomSpace))}px`;
   }
 
   function toggleSettingsPanel(forceState) {
@@ -3146,6 +3325,14 @@
       applyThemeAndWidthVars({ redrawCanvas: true, relayoutWidth: false });
     };
 
+    flushPendingColorInput = () => {
+      if (colorRafId) {
+        cancelAnimationFrame(colorRafId);
+        colorRafId = 0;
+      }
+      if (pendingBg || pendingFg) flushCustomColorPair(true);
+    };
+
     const scheduleCustomColorPair = (newBg, newFg) => {
       if (newBg) pendingBg = newBg;
       if (newFg) pendingFg = newFg;
@@ -3158,8 +3345,14 @@
 
     bgPicker.addEventListener('input', () => scheduleCustomColorPair(bgPicker.value, null));
     fgPicker.addEventListener('input', () => scheduleCustomColorPair(null, fgPicker.value));
-    bgPicker.addEventListener('change', () => saveSettings({ immediate: true }));
-    fgPicker.addEventListener('change', () => saveSettings({ immediate: true }));
+    bgPicker.addEventListener('change', () => {
+      if (flushPendingColorInput) flushPendingColorInput();
+      else saveSettings({ immediate: true });
+    });
+    fgPicker.addEventListener('change', () => {
+      if (flushPendingColorInput) flushPendingColorInput();
+      else saveSettings({ immediate: true });
+    });
     bgHexInput.addEventListener('change', () => {
       if (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(bgHexInput.value.trim())) {
         pendingBg = bgHexInput.value.trim();
@@ -3357,6 +3550,31 @@
     });
   }
 
+  const readerShellSelectors = '.readerControls, .readerContent, .app_content, .wr_horizontalReader, .renderTargetContainer';
+
+  function isReaderShellNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.classList && Array.from(node.classList).some((name) => name.startsWith('wrp-'))) return false;
+    return Boolean(
+      (typeof node.matches === 'function' && node.matches(readerShellSelectors)) ||
+      (typeof node.querySelector === 'function' && node.querySelector(readerShellSelectors))
+    );
+  }
+
+  function shouldCheckReaderMutations(records) {
+    if (!records || !records.length) return false;
+    if (!controlBtnEl || !controlBtnEl.isConnected) return true;
+    if (readerVms.size === 0) {
+      return records.some((record) => isReaderShellNode(record.target) ||
+        Array.from(record.addedNodes || []).some(isReaderShellNode) ||
+        Array.from(record.removedNodes || []).some(isReaderShellNode));
+    }
+    return records.some((record) =>
+      Array.from(record.addedNodes || []).some(isReaderShellNode) ||
+      Array.from(record.removedNodes || []).some(isReaderShellNode)
+    );
+  }
+
   function connectReaderObservers() {
     if (observersConnected || !isOnReaderRoute) return;
     if (!bodyClassObserver) {
@@ -3365,8 +3583,8 @@
       });
     }
     if (!treeObserver) {
-      treeObserver = new MutationObserver(() => {
-        scheduleReaderDomCheck();
+      treeObserver = new MutationObserver((records) => {
+        if (shouldCheckReaderMutations(records)) scheduleReaderDomCheck();
       });
     }
     if (document.body) {
@@ -3396,7 +3614,7 @@
   function activateReaderRouteLifecycle() {
     applyThemeAndWidthVars({ redrawCanvas: true, relayoutWidth: false });
     if (!domReadyDone) return;
-    if (!capturedRequire || seenVueCtors.size === 0) {
+    if (!capturedRequire || !hasVueCtor) {
       probeWebpackIfLate({ needReviewModule: false, needPanel: false });
     }
     connectReaderObservers();
@@ -3408,24 +3626,47 @@
   function deactivateReaderRouteLifecycle() {
     toggleSettingsPanel(false);
     closeFallbackThoughtsDrawer();
+    if (typeof flushPendingColorInput === 'function') flushPendingColorInput();
+    flushPendingColorInput = null;
     disconnectReaderObservers();
+    cancelCanvasRepaint();
+    if (relayoutTimer) {
+      clearTimeout(relayoutTimer);
+      relayoutTimer = null;
+    }
+    for (const ctrl of scrollControllers.values()) {
+      try { ctrl.dispose(); } catch (err) { debugLog('controllerDispose:error', err); }
+    }
+    scrollControllers.clear();
+    readerVms.clear();
+    if (controlBtnEl && controlBtnEl.isConnected) controlBtnEl.remove();
+    controlBtnEl = null;
+    badgeEl = null;
+    currentThoughtCount = 0;
+    if (panelEl && panelEl.isConnected) panelEl.remove();
+    if (backdropEl && backdropEl.isConnected) backdropEl.remove();
+    panelEl = null;
+    backdropEl = null;
     clearReaderRootAttrsAndVars();
   }
 
   function handleSpaRouteCheck() {
     const nextIsReader = isReaderRoutePath();
-    if (nextIsReader === isOnReaderRoute) {
+    const nextRouteKey = nextIsReader ? getReaderRouteKey() : '';
+    const routeChanged = nextIsReader !== isOnReaderRoute ||
+      (nextIsReader && nextRouteKey !== readerRouteKey);
+    if (!routeChanged) {
       if (isOnReaderRoute && domReadyDone) {
         scheduleReaderDomCheck();
       }
       return;
     }
+    if (isOnReaderRoute) deactivateReaderRouteLifecycle();
     isOnReaderRoute = nextIsReader;
+    readerRouteKey = nextRouteKey;
     debugLog('routeChanged', { isOnReaderRoute, pathname: window.location.pathname });
     if (isOnReaderRoute) {
       activateReaderRouteLifecycle();
-    } else {
-      deactivateReaderRouteLifecycle();
     }
   }
 
@@ -3456,7 +3697,7 @@
   function bootstrapDomObservers() {
     domReadyDone = true;
     // 即使当前在书架页，也仅做零 toString 的轻量 runtime 捕获以便后续站内进书无缝挂载
-    if (!capturedRequire || seenVueCtors.size === 0) {
+    if (!capturedRequire || !hasVueCtor) {
       probeWebpackIfLate({ needReviewModule: false, needPanel: false });
     }
     if (isOnReaderRoute) {
@@ -3491,6 +3732,12 @@
     window.addEventListener('resize', () => {
       if (panelEl && panelEl.classList.contains('wrp-visible')) {
         positionPanelNearButton();
+      }
+      if (isOnReaderRoute) {
+        for (const ctrl of scrollControllers.values()) {
+          ctrl.invalidateGeometryCache();
+          if (ctrl.currentRanges.length > 0) ctrl.scheduleRenderUnderlines();
+        }
       }
     });
 
@@ -3533,7 +3780,7 @@
 
   // 公开轻量诊断接口，便于控制台验证运行状态与耗时指标
   window.__wrStyleThoughtsEnhancer = {
-    version: '1.0.3',
+    version: '1.0.4',
     get status() {
       return {
         route: isOnReaderRoute ? 'reader' : 'non-reader',
