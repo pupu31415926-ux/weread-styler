@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         微信读书网页版样式与书友想法增强
 // @namespace    https://github.com/pupu31415926-ux/weread-styler
-// @version      1.0.5
+// @version      1.1.0
 // @description  调整微信读书网页版背景与文本配色（原生功能按钮同色系融合无断层）、滚动模式多档位/自定义阅读宽度、滚动模式下加载并交互书友想法
 // @author       pupu31415926-ux
 // @homepageURL  https://github.com/pupu31415926-ux/weread-styler
@@ -22,7 +22,7 @@
   'use strict';
 
   const SCRIPT_ID = 'wr-style-thoughts-enhancer';
-  const SCRIPT_VERSION = '1.0.5';
+  const SCRIPT_VERSION = '1.1.0';
   if (window.__wrStyleThoughtsEnhancer) return;
 
   const STORAGE_KEY = 'wr_style_thoughts_settings_v1';
@@ -162,6 +162,7 @@
     customBg: '#F3EAD8',
     customText: '#2A231B',
     buttonBlendMode: 'tinted', // 'tinted' (同色系微层次) | 'flat' (完全一体沉浸)
+    keepBookColors: false,     // 保留原书彩色文字（标题、强调等），关闭时统一为正文色
     widthMode: '1280px',       // preset id or 'custom'
     customWidthVal: 1240,
     customWidthUnit: 'px',     // 'px' | '%'
@@ -194,6 +195,9 @@
     const customBg = normalizeHex(src.customBg, DEFAULT_SETTINGS.customBg);
     const customText = normalizeHex(src.customText, DEFAULT_SETTINGS.customText);
     const buttonBlendMode = src.buttonBlendMode === 'flat' ? 'flat' : 'tinted';
+    const keepBookColors = src.keepBookColors === undefined
+      ? DEFAULT_SETTINGS.keepBookColors
+      : Boolean(src.keepBookColors);
     const widthMode = VALID_WIDTH_MODES.has(src.widthMode) ? src.widthMode : DEFAULT_SETTINGS.widthMode;
     const customWidthUnit = src.customWidthUnit === '%' ? '%' : 'px';
     const customWidthVal = clampCustomWidth(src.customWidthVal, customWidthUnit);
@@ -211,6 +215,7 @@
       customBg,
       customText,
       buttonBlendMode,
+      keepBookColors,
       widthMode,
       customWidthVal,
       customWidthUnit,
@@ -305,6 +310,56 @@
     return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
   }
 
+  function contrastRatio(lumA, lumB) {
+    return (Math.max(lumA, lumB) + 0.05) / (Math.min(lumA, lumB) + 0.05);
+  }
+
+  function rgbToHsl({ r, g, b }) {
+    const max = Math.max(r, g, b) / 255;
+    const min = Math.min(r, g, b) / 255;
+    const d = max - min;
+    const l = (max + min) / 2;
+    if (d === 0) return { h: 0, s: 0, l };
+    const s = d / (1 - Math.abs(2 * l - 1));
+    let h;
+    if (max === r / 255) h = ((g - b) / 255 / d + 6) % 6;
+    else if (max === g / 255) h = (b - r) / 255 / d + 2;
+    else h = (r - g) / 255 / d + 4;
+    return { h: h * 60, s, l };
+  }
+
+  function hslToRgb({ h, s, l }) {
+    const a = s * Math.min(l, 1 - l);
+    const f = (n) => {
+      const k = (n + h / 30) % 12;
+      return clampByte((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255);
+    };
+    return { r: f(0), g: f(8), b: f(4) };
+  }
+
+  const BOOK_COLOR_MIN_CONTRAST = 4.5; // WCAG AA 正文标准
+  const BOOK_COLOR_MAX_SHIFT_SATURATION = 0.72;
+
+  // 原书颜色是按微信读书自己的日/夜背景设计的（夜间会变成很浅的粉彩），放到自定义背景上可能看不清。
+  // 对比度足够时原样返回；不足时保持色相，只把明度移动到刚好达标的位置。
+  function fitColorToBackground(rgb, bgRgb) {
+    const bgLum = relativeLuminance(bgRgb);
+    const passes = (c) => contrastRatio(relativeLuminance(c), bgLum) >= BOOK_COLOR_MIN_CONTRAST;
+    if (passes(rgb)) return { r: rgb.r, g: rgb.g, b: rgb.b };
+    const hsl = rgbToHsl(rgb);
+    // 粉彩色的 HSL 饱和度虚高，直接压暗会变得刺眼
+    const s = Math.min(hsl.s, BOOK_COLOR_MAX_SHIFT_SATURATION);
+    // 朝对比度上限更高的方向移动，中等明度的自定义背景也一定有解
+    let good = contrastRatio(1, bgLum) > contrastRatio(0, bgLum) ? 1 : 0;
+    let bad = hsl.l;
+    for (let i = 0; i < 12; i++) {
+      const mid = (good + bad) / 2;
+      if (passes(hslToRgb({ h: hsl.h, s, l: mid }))) good = mid;
+      else bad = mid;
+    }
+    return hslToRgb({ h: hsl.h, s, l: good });
+  }
+
   function getActiveColors() {
     if (settings.themeId === 'default') return null;
     if (settings.themeId === 'custom') {
@@ -364,6 +419,7 @@
 
     return {
       isDark,
+      bgRgb: bg,
       fgRgb: fg,
       textSecRgb: {
         r: clampByte(textSecRgb.r),
@@ -453,8 +509,7 @@
 
   function isReaderHighlightBlue(styleStr, rgb) {
     if (!styleStr) return false;
-    const s = styleStr.toLowerCase();
-    if (s === '#1b88ee' || s === '#0097ff') return true;
+    if (isNativeAccentBlue(styleStr)) return true;
     if (!rgb) return false;
     return rgb.b - rgb.r > 70 && rgb.b > 160;
   }
@@ -464,6 +519,19 @@
     const maxC = Math.max(rgb.r, rgb.g, rgb.b);
     const minC = Math.min(rgb.r, rgb.g, rgb.b);
     return maxC - minC < 28 && maxC >= 92 && maxC <= 175;
+  }
+
+  function isNativeAccentBlue(styleStr) {
+    const s = styleStr.toLowerCase();
+    return s === '#1b88ee' || s === '#0097ff';
+  }
+
+  // 彩色文字判定：普通色看通道差；夜间模式下的浅色标题通道差很小（如 #F9DBE5），再辅以饱和度识别。
+  // 正文与注释的灰阶（含 #212832 这类略带色相的深灰）不会命中。
+  function isChromaticBookColor(rgb) {
+    if (!rgb) return false;
+    const chroma = Math.max(rgb.r, rgb.g, rgb.b) - Math.min(rgb.r, rgb.g, rgb.b);
+    return chroma >= 28 || (chroma >= 14 && rgbToHsl(rgb).s >= 0.5);
   }
 
   // O(1) 颜色映射：保留原书 rgba 半透明排版层次，同一原色只解析一次
@@ -481,7 +549,10 @@
     const rgba = parseCanvasColorRgba(curStyle);
     const hasAlpha = Boolean(rgba && rgba.a < 0.995);
     let mapped;
-    if (isReaderHighlightBlue(curStyle, rgba)) {
+    if (settings.keepBookColors && !isNativeAccentBlue(curStyle) && isChromaticBookColor(rgba)) {
+      const fitted = fitColorToBackground(rgba, activePalette.bgRgb);
+      mapped = hasAlpha ? rgbaStr(fitted, rgba.a) : rgbToHex(fitted).toLowerCase();
+    } else if (isReaderHighlightBlue(curStyle, rgba)) {
       mapped = hasAlpha ? rgbaStr(activePalette.accentRgb, rgba.a) : activePalette.accentLower;
     } else if (isMutedSecondaryTextColor(rgba)) {
       mapped = hasAlpha ? rgbaStr(activePalette.textSecRgb, rgba.a) : activePalette.textSecLower;
@@ -3277,6 +3348,21 @@
       btn.setAttribute('aria-pressed', activeBlend ? 'true' : 'false');
     });
 
+    // 保留原书彩色：「原生默认」不改写文字颜色，本来就是原书配色，此时开关不起作用
+    const bookColorsToggle = panelEl.querySelector('#wrp-book-colors-toggle');
+    const bookColorsHint = panelEl.querySelector('#wrp-book-colors-hint');
+    const isNativeTheme = settings.themeId === 'default';
+    if (bookColorsToggle) {
+      bookColorsToggle.checked = settings.keepBookColors;
+      bookColorsToggle.disabled = isNativeTheme;
+      bookColorsToggle.parentElement.classList.toggle('wrp-disabled-box', isNativeTheme);
+    }
+    if (bookColorsHint) {
+      bookColorsHint.textContent = isNativeTheme
+        ? '「原生默认」主题下始终显示原书颜色'
+        : '保留标题等彩色文字，看不清时自动调整明暗';
+    }
+
     // 宽度预设与自定义输入
     const widthSection = panelEl.querySelector('#wrp-width-box');
     const widthModeHint = panelEl.querySelector('#wrp-width-mode-hint');
@@ -3396,6 +3482,16 @@
               <button type="button" class="wrp-seg-btn" data-blend-mode="flat">一体无边界</button>
             </div>
           </div>
+          <div class="wrp-color-row" id="wrp-book-colors-row">
+            <div>
+              <div>保留原书彩色</div>
+              <div class="wrp-hint" id="wrp-book-colors-hint" style="margin-top:2px"></div>
+            </div>
+            <label class="wrp-toggle">
+              <input type="checkbox" id="wrp-book-colors-toggle" aria-label="保留原书彩色" aria-describedby="wrp-book-colors-hint">
+              <span class="wrp-toggle-track"></span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -3492,6 +3588,7 @@
       settings.customText = normalizeHex(pendingFg || base.text, base.text);
       pendingBg = null;
       pendingFg = null;
+      const leavingNativeTheme = settings.themeId === 'default';
       settings.themeId = 'custom';
       bgHexInput.value = settings.customBg;
       fgHexInput.value = settings.customText;
@@ -3504,6 +3601,7 @@
       }
       saveSettings({ immediate: Boolean(immediateSave) });
       applyThemeAndWidthVars({ redrawCanvas: true, relayoutWidth: false });
+      if (leavingNativeTheme) syncPanelControlsState();
     };
 
     flushPendingColorInput = () => {
@@ -3562,6 +3660,13 @@
         applyThemeAndWidthVars({ redrawCanvas: themeChanged, relayoutWidth: false });
         syncPanelControlsState();
       });
+    });
+
+    const bookColorsToggle = panelEl.querySelector('#wrp-book-colors-toggle');
+    bookColorsToggle.addEventListener('change', () => {
+      settings.keepBookColors = bookColorsToggle.checked;
+      saveSettings({ immediate: true });
+      applyThemeAndWidthVars({ redrawCanvas: true, relayoutWidth: false });
     });
 
     // 2) 滚动宽度档位与自定义事件
@@ -3932,12 +4037,12 @@
       try {
         const incoming = sanitizeSettings(JSON.parse(e.newValue));
         const prevWidth = getTargetScrollWidthCss();
-        const prevThemeSig = `${settings.themeId}|${settings.customBg}|${settings.customText}|${settings.buttonBlendMode}`;
+        const prevThemeSig = `${settings.themeId}|${settings.customBg}|${settings.customText}|${settings.buttonBlendMode}|${settings.keepBookColors}`;
         const prevThoughts = settings.scrollThoughtsEnabled;
 
         Object.assign(settings, incoming);
         const nextWidth = getTargetScrollWidthCss();
-        const nextThemeSig = `${settings.themeId}|${settings.customBg}|${settings.customText}|${settings.buttonBlendMode}`;
+        const nextThemeSig = `${settings.themeId}|${settings.customBg}|${settings.customText}|${settings.buttonBlendMode}|${settings.keepBookColors}`;
 
         if (isOnReaderRoute) {
           applyThemeAndWidthVars({
@@ -3977,6 +4082,7 @@
           : (reviewModuleFactory ? 'store+fallback-ui' : 'fetch+fallback-ui'),
         scrollControllers: scrollControllers.size,
         activeTheme: settings.themeId,
+        keepBookColors: settings.keepBookColors,
         scrollWidth: getTargetScrollWidthCss(),
         scrollThoughtsEnabled: settings.scrollThoughtsEnabled,
         perf: { ...perfStats },

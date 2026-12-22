@@ -1,6 +1,6 @@
 # weread-styler · 微信读书网页版样式与书友想法增强
 
-[![Version](https://img.shields.io/badge/version-1.0.5-1b88ee.svg)](https://github.com/pupu31415926-ux/weread-styler/releases)
+[![Version](https://img.shields.io/badge/version-1.1.0-1b88ee.svg)](https://github.com/pupu31415926-ux/weread-styler/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Tampermonkey](https://img.shields.io/badge/Tampermonkey-UserScript-00485B.svg)](https://www.tampermonkey.net/)
 
@@ -28,6 +28,7 @@
 - **两种融合层次可选**：支持 **「同色微浮雕」**（保留柔和立体层次）与 **「一体无边界」**（极简沉浸）。
 - **单色图标明暗自动适配**：在原生浅色模式下选用深色主题（或反之）时，自动翻转原生单色 PNG 图标明暗，防止图标隐形。
 - **8 套预设 + 自由取色**：内置 *原生默认、羊皮暖黄、豆沙青绿、杏仁米白、水墨雅灰、藕荷浅粉、松烟暗夜、深空夜读*，并支持取色器与 `#HEX` 自定义任意背景色和文本色。自定义配色单独保存，切换预设不会覆盖；在某个预设上直接取色，则以该预设为起点微调。
+- **保留原书彩色（可选）**：默认将正文统一为主题文字色；在设置面板打开「保留原书彩色」后，彩色标题、强调文字等会保留原书颜色。与当前背景对比度不足 4.5:1 时，保持色相并自动调整明暗，避免看不清。
 
 ### 2. 滚动模式多档位与自定义阅读宽度
 - **常用宽度一键切换**：内置 `800px`（紧凑）、`1000px`（官方默认）、`1120px`（适中）、`1280px`（宽屏推荐）、`1440px`（大屏舒展）、`85%`（自适应宽屏）六个档位。
