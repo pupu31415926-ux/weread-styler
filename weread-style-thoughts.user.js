@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         微信读书网页版样式与书友想法增强
 // @namespace    https://github.com/pupu31415926-ux/weread-styler
-// @version      1.0.4
+// @version      1.0.5
 // @description  调整微信读书网页版背景与文本配色（原生功能按钮同色系融合无断层）、滚动模式多档位/自定义阅读宽度、滚动模式下加载并交互书友想法
 // @author       pupu31415926-ux
 // @homepageURL  https://github.com/pupu31415926-ux/weread-styler
@@ -22,6 +22,7 @@
   'use strict';
 
   const SCRIPT_ID = 'wr-style-thoughts-enhancer';
+  const SCRIPT_VERSION = '1.0.5';
   if (window.__wrStyleThoughtsEnhancer) return;
 
   const STORAGE_KEY = 'wr_style_thoughts_settings_v1';
@@ -50,7 +51,6 @@
 
   function debugLog(stage, detail) {
     if (!isDebugEnabled()) return;
-    // eslint-disable-next-line no-console
     console.debug(`[weread-styler] ${stage}`, detail !== undefined ? detail : '');
   }
 
@@ -59,12 +59,15 @@
     return /^\/web\/(?:mp\/|app\/)?reader(?:\/|$)/.test(p);
   }
 
-  function getReaderRouteKey() {
-    return `${window.location.pathname}${window.location.search || ''}`;
+  // 阅读页路径形如 /web/reader/<书籍>k<章节>，换章只改变 k 之后的部分。
+  // 去掉章节段后作为书籍标识：换书才需要整体重建，换章交给控制器内的 watcher 处理。
+  function getReaderBookKey(pathname) {
+    const p = typeof pathname === 'string' ? pathname : window.location.pathname;
+    return p.replace(/\/+$/, '').replace(/(\/[^/k]+)k[^/]*$/, '$1');
   }
 
   let isOnReaderRoute = isReaderRoutePath();
-  let readerRouteKey = isOnReaderRoute ? getReaderRouteKey() : '';
+  let readerBookKey = isOnReaderRoute ? getReaderBookKey() : '';
 
   // ==================== 1. 预设主题与宽度配置 ====================
   const THEME_PRESETS = [
@@ -137,6 +140,19 @@
     { id: '85%', label: '85%', tag: '自适应' },
   ];
 
+  const CUSTOM_WIDTH_LIMITS = {
+    px: { min: 560, max: 2400, fallback: 1240 },
+    '%': { min: 40, max: 96, fallback: 85 },
+  };
+
+  function clampCustomWidth(raw, unit, fallback) {
+    const limits = CUSTOM_WIDTH_LIMITS[unit === '%' ? '%' : 'px'];
+    // Number('') 与 Number(null) 都是 0，需先排除空值，否则清空输入框会被当成最小宽度
+    const num = raw === '' || raw === null || raw === undefined ? NaN : Number(raw);
+    if (!Number.isFinite(num)) return fallback !== undefined ? fallback : limits.fallback;
+    return Math.max(limits.min, Math.min(limits.max, Math.round(num)));
+  }
+
   const VALID_THEME_IDS = new Set([...THEME_PRESETS.map((t) => t.id), 'custom']);
   const VALID_WIDTH_MODES = new Set([...WIDTH_PRESETS.map((w) => w.id), 'custom']);
 
@@ -180,10 +196,7 @@
     const buttonBlendMode = src.buttonBlendMode === 'flat' ? 'flat' : 'tinted';
     const widthMode = VALID_WIDTH_MODES.has(src.widthMode) ? src.widthMode : DEFAULT_SETTINGS.widthMode;
     const customWidthUnit = src.customWidthUnit === '%' ? '%' : 'px';
-    const rawVal = Number(src.customWidthVal);
-    const customWidthVal = customWidthUnit === '%'
-      ? (Number.isFinite(rawVal) ? Math.max(40, Math.min(96, Math.round(rawVal))) : 85)
-      : (Number.isFinite(rawVal) ? Math.max(560, Math.min(2400, Math.round(rawVal))) : DEFAULT_SETTINGS.customWidthVal);
+    const customWidthVal = clampCustomWidth(src.customWidthVal, customWidthUnit);
     const scrollThoughtsEnabled = src.scrollThoughtsEnabled === undefined
       ? DEFAULT_SETTINGS.scrollThoughtsEnabled
       : Boolean(src.scrollThoughtsEnabled);
@@ -382,7 +395,6 @@
         : `0 12px 40px ${rgbaStr(fg, 0.13)}`,
       accent: accentHex,
       accentLower: accentHex.toLowerCase(),
-      thoughtLine: rgbaStr(fg, Math.max(0.18, Math.min(1, Number(settings.thoughtLineOpacity) || 0.58))),
       thoughtLineHover: rgbaStr(fg, 0.92),
       scrollbar: rgbaStr(fg, isDark ? 0.24 : 0.20),
       scrollbarHover: rgbaStr(fg, isDark ? 0.42 : 0.36),
@@ -391,6 +403,12 @@
 
   let activePalette = null;
   const canvasColorMap = new Map();
+
+  // 虚线浓度独立于主题：「原生默认」没有自定义调色板，但浓度设置同样要生效
+  function getThoughtLineColor() {
+    const alpha = settings.thoughtLineOpacity;
+    return rgbaStr(activePalette ? activePalette.fgRgb : { r: 120, g: 126, b: 136 }, alpha);
+  }
 
   // ==================== 3. Canvas 2D 正文文本颜色渲染拦截（保留 Alpha + O(1) 缓存热路径） ====================
   function parseCanvasColorRgba(styleStr) {
@@ -448,7 +466,7 @@
     return maxC - minC < 28 && maxC >= 92 && maxC <= 175;
   }
 
-  // O(1) 颜色映射：保留原书 rgba 半透明排版层次，并缓存浏览器归一化后的字符串防止重复触发 C++ setter
+  // O(1) 颜色映射：保留原书 rgba 半透明排版层次，同一原色只解析一次
   function mapCanvasFillStyle(curStyle) {
     if (
       curStyle === activePalette.textHexLower ||
@@ -472,17 +490,16 @@
     }
     if (canvasColorMap.size > 96) canvasColorMap.clear();
     canvasColorMap.set(curStyle, mapped);
-    canvasColorMap.set(mapped, mapped);
     return mapped;
   }
 
   function isReaderBookCanvas(canvas) {
     if (!canvas) return false;
-    if (typeof canvas.closest !== 'function' || !canvas.isConnected) return false;
-    // 只缓存正命中。阅读器会复用 Canvas，负缓存可能让它移入阅读器后永久漏拦截。
-    if (canvas.__wrpIsBookCanvas === true) {
-      return true;
-    }
+    // 每个字都会走到这里，先查缓存再碰 DOM。
+    // 只缓存正命中：阅读器会复用 Canvas，负缓存可能让它移入阅读器后永久漏拦截。
+    if (canvas.__wrpIsBookCanvas === true) return true;
+    // OffscreenCanvas 没有 closest；尚未挂到文档的正文 Canvas 仍可通过祖先识别，不要求 isConnected
+    if (typeof canvas.closest !== 'function') return false;
     const matched = Boolean(
       canvas.closest('.wr_canvasContainer, .renderTargetContainer, .readerChapterContent')
     );
@@ -509,11 +526,6 @@
             previousStyle = curStyle;
             this.fillStyle = mapped;
             changed = true;
-            const actual = this.fillStyle;
-            if (actual !== mapped) {
-              canvasColorMap.set(actual, actual);
-              canvasColorMap.set(curStyle, actual);
-            }
           }
         }
       }
@@ -654,6 +666,11 @@
       html[data-wrp-theme-active="1"] .wr_whiteTheme .readerControls_fontSize:hover {
         background-color: var(--wrp-btn-hover) !important;
         border-color: var(--wrp-border-strong) !important;
+      }
+
+      html[data-wrp-theme-active="1"] .readerControls_item:not(.active):active,
+      html[data-wrp-theme-active="1"] .wr_whiteTheme .readerControls_item:not(.active):active {
+        background-color: var(--wrp-btn-active) !important;
       }
 
       /* 当自定义背景明暗与微信读书当前图标套系相反时，自动翻转单色 PNG 图标明暗，避免图标隐形或突兀 */
@@ -900,6 +917,7 @@
         max-width: calc(100vw - 28px);
         max-height: calc(100vh - 88px);
         overflow-y: auto;
+        overscroll-behavior: contain;
         z-index: 999991;
         box-sizing: border-box;
         padding: 18px 18px 16px;
@@ -1255,6 +1273,16 @@
         color: var(--wrp-accent, #1b88ee);
       }
 
+      .wrp-control-btn:focus-visible,
+      .wrp-settings-panel button:focus-visible,
+      .wrp-settings-panel input:focus-visible,
+      .wrp-settings-panel select:focus-visible,
+      .wrp-toggle input:focus-visible + .wrp-toggle-track,
+      .wrp-fallback-drawer button:focus-visible {
+        outline: 2px solid var(--wrp-accent, #1b88ee);
+        outline-offset: 2px;
+      }
+
       .wrp-disabled-box {
         opacity: 0.52;
         pointer-events: none;
@@ -1295,6 +1323,7 @@
       .wrp-fb-list {
         flex: 1;
         overflow-y: auto;
+        overscroll-behavior: contain;
         padding: 12px 14px 16px;
         display: flex;
         flex-direction: column;
@@ -1360,13 +1389,7 @@
       return settings.widthMode;
     }
     const unit = settings.customWidthUnit === '%' ? '%' : 'px';
-    const raw = Number(settings.customWidthVal);
-    if (unit === '%') {
-      const pct = Number.isFinite(raw) ? Math.max(40, Math.min(96, raw)) : 80;
-      return `${pct}%`;
-    }
-    const px = Number.isFinite(raw) ? Math.max(560, Math.min(2400, Math.round(raw))) : 1240;
-    return `${px}px`;
+    return `${clampCustomWidth(settings.customWidthVal, unit)}${unit}`;
   }
 
   const horizontalReaderLive = document.getElementsByClassName('wr_horizontalReader');
@@ -1376,7 +1399,7 @@
     '--wrp-btn-hover', '--wrp-btn-active', '--wrp-panel-bg', '--wrp-card-bg',
     '--wrp-subtle-fill', '--wrp-text', '--wrp-text-sec', '--wrp-text-muted',
     '--wrp-border', '--wrp-border-strong', '--wrp-shadow', '--wrp-panel-shadow',
-    '--wrp-accent', '--wrp-thought-line', '--wrp-thought-line-hover',
+    '--wrp-accent', '--wrp-thought-line-hover',
     '--wrp-scrollbar', '--wrp-scrollbar-hover',
   ];
   const appliedCssVars = new Map();
@@ -1435,6 +1458,7 @@
       if (root.hasAttribute(attr)) root.removeAttribute(attr);
     }
     for (const p of THEME_CSS_VARS) removeRootCssVar(p);
+    removeRootCssVar('--wrp-thought-line');
     removeRootCssVar('--wrp-scroll-width');
   }
 
@@ -1479,14 +1503,14 @@
       setRootCssVar('--wrp-shadow', activePalette.shadow);
       setRootCssVar('--wrp-panel-shadow', activePalette.panelShadow);
       setRootCssVar('--wrp-accent', activePalette.accent);
-      setRootCssVar('--wrp-thought-line', activePalette.thoughtLine);
       setRootCssVar('--wrp-thought-line-hover', activePalette.thoughtLineHover);
       setRootCssVar('--wrp-scrollbar', activePalette.scrollbar);
       setRootCssVar('--wrp-scrollbar-hover', activePalette.scrollbarHover);
       syncIconPolarity();
     }
 
-    // 2. 滚动模式目标宽度变量
+    // 2. 与主题无关的变量：想法虚线颜色、滚动模式目标宽度
+    setRootCssVar('--wrp-thought-line', getThoughtLineColor());
     setRootCssVar('--wrp-scroll-width', getTargetScrollWidthCss());
     syncReadingModeAttr();
 
@@ -1531,8 +1555,12 @@
   let capturedRequire = null;
   let reviewModuleFactory = null;
   let nativePanelOptions = null;
-  let panelModuleIdCache = null;
+  // 作用域哈希会同时出现在面板组件与它的样式模块里，全部记下逐个尝试，避免只记住错误的那个
+  const panelModuleIds = new Set();
   let rawPanelScriptIdCache = null;
+  let panelWarmupTried = false;
+  // 结构化兜底只会用到短小的包装模块，长源码不必驻留内存
+  const MAX_CACHED_FACTORY_SRC = 1200;
 
   function scheduleIdle(task, timeout = 500) {
     if (typeof window.requestIdleCallback === 'function') {
@@ -1661,6 +1689,8 @@
       scannedRuntime = req;
       scannedFactoryIds = new Set();
       factorySourceCache = new Map();
+      panelModuleIds.clear();
+      rawPanelScriptIdCache = null;
     }
     if (!needReviewModule && !needPanel) return;
     if ((!needReviewModule || reviewModuleFactory) && (!needPanel || nativePanelOptions)) {
@@ -1675,13 +1705,15 @@
       resolveLazyModulesOnDemand.lastPanelAttempt = t0;
     }
     try {
-      // 若此前增量扫描已记录面板模块 ID，直接 O(1) 加载无需再次遍历
-      if (needPanel && !nativePanelOptions && panelModuleIdCache !== null) {
-        try {
-          const found = extractNativePanelFromExport(req(panelModuleIdCache));
-          if (found) nativePanelOptions = found;
-        } catch (err) {
-          debugLog('resolvePanelFromIdCache:error', err);
+      // 若此前增量扫描已记录候选面板模块 ID，直接加载，无需再次遍历
+      if (needPanel && !nativePanelOptions) {
+        for (const id of panelModuleIds) {
+          try {
+            nativePanelOptions = extractNativePanelFromExport(req(id));
+          } catch (err) {
+            debugLog('resolvePanelFromIdCache:error', err);
+          }
+          if (nativePanelOptions) break;
         }
       }
 
@@ -1714,7 +1746,7 @@
           continue;
         }
         scannedFactoryIds.add(id);
-        factorySourceCache.set(id, src);
+        if (src.length < MAX_CACHED_FACTORY_SRC) factorySourceCache.set(id, src);
 
         if (
           !reviewModuleFactory &&
@@ -1730,7 +1762,7 @@
         }
 
         if (src.includes('8ba546d8')) {
-          panelModuleIdCache = id;
+          panelModuleIds.add(id);
           if (needPanel && !nativePanelOptions) {
             try {
               const found = extractNativePanelFromExport(req(id));
@@ -1768,7 +1800,7 @@
           for (let i = 0; i < ids.length; i++) {
             const id = ids[i];
             const s = factorySourceCache.get(id) || '';
-            if (s.length < 1200 && (s.includes(`(${wHex})`) || s.includes(`(${wDec})`)) && s.includes('Object(')) {
+            if ((s.includes(`(${wHex})`) || s.includes(`(${wDec})`)) && s.includes('Object(')) {
               try {
                 const found = extractNativePanelFromExport(req(id));
                 if (found) {
@@ -1784,6 +1816,7 @@
         }
       }
     } finally {
+      if (nativePanelOptions) factorySourceCache.clear();
       perfStats.moduleResolveMs = Number((perfStats.moduleResolveMs + (nowMs() - t0)).toFixed(2));
     }
   }
@@ -2037,63 +2070,111 @@
     }
   }
 
+  const RELAYOUT_RETRY_MS = 150;
+  const RELAYOUT_MAX_RETRY = 60;
   let relayoutTimer = null;
+  const relayoutPendingVms = new Set();
+  const relayoutRestores = new WeakMap(); // vm -> { offset, stop }
+
+  function cancelRelayout() {
+    if (relayoutTimer) {
+      clearTimeout(relayoutTimer);
+      relayoutTimer = null;
+    }
+    relayoutPendingVms.clear();
+  }
+
   function triggerScrollReaderRelayout() {
     clearTimeout(relayoutTimer);
     relayoutTimer = setTimeout(() => {
       scanExistingDomForVueInstances();
       for (const vm of readerVms) {
-        if (!isScrollReaderVm(vm) || vm.chapterContentState !== 'DONE') continue;
-        const ctrl = scrollControllers.get(vm);
-        if (ctrl) ctrl.invalidateGeometryCache();
-        const sibling = vm.$refs && vm.$refs.renderTargetContainerSibling;
-        if (!sibling || typeof vm.resizeToReCollect !== 'function') continue;
-
-        let savedOffset = null;
-        try {
-          const prog = vm.computeProgressData &&
-            vm.computeProgressData({ computeSummary: false, computeProgress: false });
-          if (prog && typeof prog.offset === 'number' && prog.offset > 0) {
-            savedOffset = prog.offset;
-          }
-        } catch (_) {
-          /* ignore */
-        }
-
-        requestAnimationFrame(() => {
-          const newWidth = sibling.offsetWidth;
-          if (!newWidth) return;
-          vm.resizeToReCollect(newWidth);
-          if (ctrl) ctrl.invalidateGeometryCache();
-          if (savedOffset !== null && typeof vm.scrollTo === 'function') {
-            const unwatch = vm.$watch(
-              'chapterContentState',
-              (state) => {
-                if (state === 'DONE') {
-                  unwatch();
-                  vm.$nextTick(() => {
-                    try {
-                      vm.scrollTo({ chapterOffset: savedOffset, ignoreWhenScrollToTop: true });
-                    } catch (_) {
-                      /* ignore */
-                    }
-                  });
-                }
-              }
-            );
-            setTimeout(() => {
-              try { unwatch(); } catch (_) { /* ignore */ }
-            }, 4000);
-          }
-        });
+        if (isScrollReaderVm(vm)) relayoutPendingVms.add(vm);
       }
+      flushPendingRelayouts(0);
     }, 80);
   }
 
-  function notifyModulesUpdated() {
-    for (const ctrl of scrollControllers.values()) {
-      ctrl.scheduleSyncChapterThoughts();
+  // 上一次重排尚未结束（非 DONE）时不能丢弃本次请求，否则画布会停留在旧宽度；等它完成后再补一次
+  function flushPendingRelayouts(attempt) {
+    relayoutTimer = null;
+    if (!isOnReaderRoute) {
+      relayoutPendingVms.clear();
+      return;
     }
+    for (const vm of [...relayoutPendingVms]) {
+      if (!isScrollReaderVm(vm)) {
+        relayoutPendingVms.delete(vm);
+      } else if (vm.chapterContentState === 'DONE') {
+        relayoutPendingVms.delete(vm);
+        relayoutScrollReader(vm);
+      }
+    }
+    if (relayoutPendingVms.size && attempt < RELAYOUT_MAX_RETRY) {
+      relayoutTimer = setTimeout(() => flushPendingRelayouts(attempt + 1), RELAYOUT_RETRY_MS);
+    } else {
+      relayoutPendingVms.clear();
+    }
+  }
+
+  function readChapterOffset(vm) {
+    try {
+      const prog = vm.computeProgressData &&
+        vm.computeProgressData({ computeSummary: false, computeProgress: false });
+      if (prog && typeof prog.offset === 'number' && prog.offset > 0) return prog.offset;
+    } catch (_) {
+      /* ignore */
+    }
+    return null;
+  }
+
+  function relayoutScrollReader(vm) {
+    if (typeof vm.resizeToReCollect !== 'function') return;
+    const ctrl = scrollControllers.get(vm);
+    if (ctrl) ctrl.invalidateGeometryCache();
+
+    // 上一次的位置还没恢复完就再次重排时，沿用最初的阅读位置，避免逐次漂移
+    const prevRestore = relayoutRestores.get(vm);
+    const savedOffset = prevRestore ? prevRestore.offset : readChapterOffset(vm);
+    if (prevRestore) prevRestore.stop();
+
+    requestAnimationFrame(() => {
+      if (!isOnReaderRoute || vm._isDestroyed) return;
+      const sibling = vm.$refs && vm.$refs.renderTargetContainerSibling;
+      const newWidth = sibling ? sibling.offsetWidth : 0;
+      if (!newWidth) return;
+      vm.resizeToReCollect(newWidth);
+      if (ctrl) ctrl.invalidateGeometryCache();
+      if (savedOffset !== null && typeof vm.scrollTo === 'function') {
+        restoreOffsetWhenDone(vm, savedOffset);
+      }
+    });
+  }
+
+  function restoreOffsetWhenDone(vm, offset) {
+    let unwatch = null;
+    let timeoutId = 0;
+    const restore = {
+      offset,
+      stop() {
+        clearTimeout(timeoutId);
+        if (unwatch) unwatch();
+        if (relayoutRestores.get(vm) === restore) relayoutRestores.delete(vm);
+      },
+    };
+    relayoutRestores.set(vm, restore);
+    unwatch = vm.$watch('chapterContentState', (state) => {
+      if (state !== 'DONE') return;
+      restore.stop();
+      vm.$nextTick(() => {
+        try {
+          vm.scrollTo({ chapterOffset: offset, ignoreWhenScrollToTop: true });
+        } catch (_) {
+          /* ignore */
+        }
+      });
+    });
+    timeoutId = setTimeout(restore.stop, 4000);
   }
 
   // ==================== 7. 滚动模式「书友想法」核心控制器 ====================
@@ -2141,6 +2222,33 @@
     return inner.start >= outer.start && inner.end <= outer.end;
   }
 
+  const SYNC_TIMEOUT_MS = 12000;
+  const CLICK_TIMEOUT_MS = 15000;
+  const SYNC_RETRY_DELAYS_MS = [2000, 6000];
+
+  // 站内 Vuex action 不接受 AbortSignal，单靠 abort() 无法让它超时，因此用竞速保证等待一定会结束
+  function withTimeout(promise, ms, controller) {
+    let timer = 0;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`timeout after ${ms}ms`);
+        err.name = 'TimeoutError';
+        reject(err);
+        if (controller) controller.abort();
+      }, ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  }
+
+  // 接口可能以 HTTP 200 携带 errCode 返回失败，不能当作「没有想法」处理
+  async function readApiPayload(resp, name) {
+    if (!resp.ok) throw new Error(`${name} HTTP ${resp.status}`);
+    const json = await resp.json();
+    const code = json && (json.errCode || json.errcode);
+    if (code) throw new Error(`${name} errCode ${code}`);
+    return (json && json.data) || json || {};
+  }
+
   const globalPointerDownPos = { x: 0, y: 0 };
   document.addEventListener('mousedown', (e) => {
     globalPointerDownPos.x = e.clientX;
@@ -2156,9 +2264,13 @@
       this.currentRanges = [];
       this.groupNodesMap = new Map();
       this.hoveredGroupId = null;
-      this.syncedChapterUid = null;
+      this.syncedKey = null; // 已同步的 bookId|chapterUid。不同书的 chapterUid 会重复，不能只看章节号
       this.syncToken = 0;
+      this.syncRetryCount = 0;
+      this.syncRetryTimer = 0;
       this.clickToken = 0;
+      this.toastTimer = 0;
+      this.toastVisible = false;
       this.syncIdleHandle = null;
       this.panelWarmupHandle = null;
       this.renderRafId = 0;
@@ -2177,19 +2289,9 @@
       // 首屏优先：绝不在 init() 中同步解析 Webpack 模块或抢占网络，全部推迟到正文 DONE 后的空闲切片
       this.unwatchers.push(
         vm.$watch(
-          () => vm.currentChapter && vm.currentChapter.chapterUid,
-          (uid, prevUid) => {
-            if (uid !== prevUid) {
-              this.syncToken++;
-              this.syncAbortController?.abort();
-              this.syncAbortController = null;
-              this.syncRequestKey = null;
-              this.syncedChapterUid = null;
-              this.currentRanges = [];
-              this.invalidateGeometryCache();
-              this.clearUnderlinesDom();
-              updateThoughtCountBadge(0);
-            }
+          () => this.getRequestKey(),
+          () => {
+            this.resetChapterState();
             this.scheduleSyncChapterThoughts();
           },
           { immediate: true }
@@ -2207,7 +2309,9 @@
           () => vm.chapterContentState,
           (state) => {
             if (state === 'DONE') {
-              if (this.syncedChapterUid !== this.getChapterUid()) {
+              // 进入 DONE 意味着刚完成一次排版，之前提取的几何信息一律作废
+              this.invalidateGeometryCache();
+              if (this.syncedKey !== this.getRequestKey()) {
                 this.scheduleSyncChapterThoughts();
               }
               if (this.currentRanges.length > 0) {
@@ -2223,6 +2327,73 @@
           }
         )
       );
+    }
+
+    // 换章或换书：丢弃上一章的在途请求、面板与划线，控制器本身继续复用
+    resetChapterState() {
+      this.cancelPendingSync();
+      this.cancelPendingClick();
+      this.destroyNativePanel();
+      closeFallbackThoughtsDrawer();
+      this.syncedKey = null;
+      this.syncRetryCount = 0;
+      this.currentRanges = [];
+      this.invalidateGeometryCache();
+      this.clearUnderlinesDom();
+      updateThoughtCountBadge(0);
+    }
+
+    cancelPendingSync() {
+      this.syncToken++;
+      this.syncAbortController?.abort();
+      this.syncAbortController = null;
+      this.syncRequestKey = null;
+      clearTimeout(this.syncRetryTimer);
+      this.syncRetryTimer = 0;
+    }
+
+    cancelPendingClick() {
+      this.clickToken++;
+      this.clickAbortController?.abort();
+      this.clickAbortController = null;
+      this.clearLoadingToast();
+    }
+
+    clearLoadingToast() {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = 0;
+      if (!this.toastVisible) return;
+      this.toastVisible = false;
+      if (typeof this.vm.$hideToast === 'function') this.vm.$hideToast();
+    }
+
+    clearNativeHighlight() {
+      const vm = this.vm;
+      if (!vm || vm._isDestroyed) return;
+      if (typeof vm.clearHighLight === 'function') vm.clearHighLight();
+      if (typeof vm.clearHighLightDom === 'function') vm.clearHighLightDom();
+    }
+
+    destroyNativePanel() {
+      const panel = this.nativePanel;
+      this.nativePanel = null;
+      if (!panel) return;
+      try {
+        panel.$destroy();
+        if (panel.$el && panel.$el.isConnected) panel.$el.remove();
+      } catch (_) {
+        /* ignore */
+      }
+    }
+
+    scheduleSyncRetry() {
+      if (this.disposed || this.syncRetryCount >= SYNC_RETRY_DELAYS_MS.length) return;
+      const delay = SYNC_RETRY_DELAYS_MS[this.syncRetryCount++];
+      clearTimeout(this.syncRetryTimer);
+      this.syncRetryTimer = setTimeout(() => {
+        this.syncRetryTimer = 0;
+        this.trySyncChapterThoughts();
+      }, delay);
     }
 
     scheduleSyncChapterThoughts() {
@@ -2305,9 +2476,12 @@
       const vm = this.vm;
       const key = `${this.getRequestKey() || ''}|${vm && vm.renderContentsVersion || ''}`;
       if (this.contentObjsCacheKey !== key) {
+        this.invalidateGeometryCache();
+        const objs = extractScrollContentObjs(vm);
+        // 排版尚未就绪时取到的是空数组，不写入缓存，下次仍可重新提取
+        if (!objs.length) return objs;
         this.contentObjsCacheKey = key;
-        this.contentObjsCache = extractScrollContentObjs(vm);
-        this.rangeRectsCache.clear();
+        this.contentObjsCache = objs;
       }
       return this.contentObjsCache;
     }
@@ -2315,9 +2489,37 @@
     async fetchUnderlinesFallback(bookId, chapterUid, signal) {
       const url = `/web/book/underlines?bookId=${encodeURIComponent(bookId)}&chapterUid=${encodeURIComponent(chapterUid)}`;
       const resp = await fetch(url, { credentials: 'same-origin', signal });
-      if (!resp.ok) throw new Error(`underlines HTTP ${resp.status}`);
-      const json = await resp.json();
-      return (json && json.data && Array.isArray(json.data.underlines)) ? json.data.underlines : [];
+      const payload = await readApiPayload(resp, 'underlines');
+      return Array.isArray(payload.underlines) ? payload.underlines : [];
+    }
+
+    async fetchReviewsFallback(bookId, chapterUid, range, signal) {
+      const resp = await fetch('/web/book/readReviews', {
+        method: 'POST',
+        credentials: 'same-origin',
+        signal,
+        headers: { 'Content-Type': 'application/json;charset=UTF-8' },
+        body: JSON.stringify({
+          bookId,
+          chapterUid,
+          reviews: [{ range, maxIdx: 0, count: 30, synckey: 0 }],
+        }),
+      });
+      const payload = await readApiPayload(resp, 'readReviews');
+      return (payload.reviews && payload.reviews[0]) || {};
+    }
+
+    // 「我的想法」只在点开面板时用于合并，后台同步即可，失败也不影响书友划线
+    syncUserThoughts() {
+      const vm = this.vm;
+      const store = vm.$store;
+      if (!vm.hasLogin || !store || !store._actions || !store._actions.ACTION_SYNC_USER_THOUGHTS) return;
+      const onError = (err) => debugLog('syncUserThoughts:error', err);
+      try {
+        Promise.resolve(store.dispatch('ACTION_SYNC_USER_THOUGHTS', { bookId: vm.bookId })).catch(onError);
+      } catch (err) {
+        onError(err);
+      }
     }
 
     async trySyncChapterThoughts() {
@@ -2329,33 +2531,32 @@
 
       const vm = this.vm;
       if (!vm || vm._isDestroyed) return;
+      const requestKey = this.getRequestKey();
+      if (!requestKey || this.syncRequestKey === requestKey) return;
+      if (this.syncedKey === requestKey) {
+        // 数据已在手（例如关闭后重新打开开关），只需重新绘制
+        this.scheduleRenderUnderlines();
+        return;
+      }
+
+      this.cancelPendingSync();
       const bookId = vm.bookId;
       const chapterUid = this.getChapterUid();
-      if (!bookId || chapterUid == null) return;
-
-      const requestKey = `${bookId}|${chapterUid}`;
-      if (this.syncedChapterUid === chapterUid && this.syncRequestKey === null) return;
-      if (this.syncRequestKey === requestKey) return;
-      this.syncAbortController?.abort();
-      this.syncAbortController = new AbortController();
+      const token = this.syncToken;
+      const controller = new AbortController();
+      this.syncAbortController = controller;
       this.syncRequestKey = requestKey;
-      const token = ++this.syncToken;
-      const hasStoreMod = this.ensureStoreModule();
-      const syncController = this.syncAbortController;
-      const signal = syncController.signal;
-      const syncTimeoutId = setTimeout(() => syncController.abort(), 12000);
 
       const t0 = nowMs();
       try {
         let list = [];
-        if (hasStoreMod) {
-          const tasks = [
+        if (this.ensureStoreModule()) {
+          this.syncUserThoughts();
+          await withTimeout(
             vm.$store.dispatch('ACTION_SYNC_BOOK_UNDERLINE', { bookId, chapterUid }),
-          ];
-          if (vm.hasLogin && vm.$store._actions && vm.$store._actions.ACTION_SYNC_USER_THOUGHTS) {
-            tasks.push(vm.$store.dispatch('ACTION_SYNC_USER_THOUGHTS', { bookId }));
-          }
-          await Promise.all(tasks);
+            SYNC_TIMEOUT_MS,
+            controller
+          );
           list =
             (vm.$store.state.bookReviewNew &&
               vm.$store.state.bookReviewNew.bookUnderline &&
@@ -2363,20 +2564,24 @@
               vm.$store.state.bookReviewNew.bookUnderline.listByChapter[chapterUid]) ||
             [];
         } else {
-          list = await this.fetchUnderlinesFallback(bookId, chapterUid, signal);
+          list = await withTimeout(
+            this.fetchUnderlinesFallback(bookId, chapterUid, controller.signal),
+            SYNC_TIMEOUT_MS,
+            controller
+          );
         }
 
         if (token !== this.syncToken || vm._isDestroyed || this.disposed || this.getRequestKey() !== requestKey) return;
-        this.syncedChapterUid = chapterUid;
+        this.syncedKey = requestKey;
+        this.syncRetryCount = 0;
         this.currentRanges = Array.isArray(list) ? list : [];
         this.scheduleRenderUnderlines();
       } catch (err) {
-        if (token === this.syncToken && err && err.name !== 'AbortError') {
-          this.syncedChapterUid = null;
+        if (token === this.syncToken) {
           debugLog('trySyncChapterThoughts:error', err);
+          this.scheduleSyncRetry();
         }
       } finally {
-        clearTimeout(syncTimeoutId);
         if (token === this.syncToken) {
           this.syncRequestKey = null;
           this.syncAbortController = null;
@@ -2486,32 +2691,32 @@
 
       const t0 = nowMs();
       const contentObjs = this.getContentObjsCached();
-      if (!contentObjs.length) return;
+      if (!contentObjs.length) {
+        updateThoughtCountBadge(0);
+        return;
+      }
 
       const frag = document.createDocumentFragment();
       let renderedThoughtGroups = 0;
       const seenRangeKeys = new Set();
-      const geometryKey = this.contentObjsCacheKey || '';
 
       for (let i = 0; i < this.currentRanges.length; i++) {
         const item = this.currentRanges[i];
         const parsed = parseRangeStr(item && item.range);
         if (!parsed) continue;
-        const rangeKey = `${geometryKey}|${parsed.start}-${parsed.end}`;
+        const rangeKey = `${parsed.start}-${parsed.end}`;
         if (seenRangeKeys.has(rangeKey)) continue;
         seenRangeKeys.add(rangeKey);
 
-        const subObjs = vm.findObjsInOffsetRange(contentObjs, parsed.start, parsed.end);
-        if (!subObjs || !subObjs.length) continue;
-
         let rects = this.rangeRectsCache.get(rangeKey);
         if (!rects) {
-          rects = vm.getRectsByContentObjs(subObjs);
-          this.rangeRectsCache.set(rangeKey, Array.isArray(rects) ? rects : []);
+          const subObjs = vm.findObjsInOffsetRange(contentObjs, parsed.start, parsed.end);
+          const computed = subObjs && subObjs.length ? vm.getRectsByContentObjs(subObjs) : null;
+          rects = Array.isArray(computed) ? computed : [];
+          this.rangeRectsCache.set(rangeKey, rects);
         }
-        if (!rects || !rects.length) continue;
+        if (!rects.length) continue;
 
-        renderedThoughtGroups++;
         const groupId = `g_${parsed.start}_${parsed.end}_${i}`;
         const groupNodes = [];
         const startStr = String(parsed.start);
@@ -2541,6 +2746,7 @@
         }
 
         if (groupNodes.length > 0) {
+          renderedThoughtGroups++;
           this.groupNodesMap.set(groupId, groupNodes);
         }
       }
@@ -2550,9 +2756,10 @@
       updateThoughtCountBadge(renderedThoughtGroups);
 
       // 首章划线渲染完成后利用深空闲时间静默预热原生想法面板组件，确保首次点击秒开
-      if (!nativePanelOptions && !this.panelWarmupHandle) {
+      if (!nativePanelOptions && !panelWarmupTried && !this.panelWarmupHandle) {
         this.panelWarmupHandle = scheduleIdle(() => {
           this.panelWarmupHandle = null;
+          panelWarmupTried = true;
           resolveLazyModulesOnDemand({ needReviewModule: false, needPanel: true });
         }, 1800);
       }
@@ -2606,10 +2813,7 @@
           vm.highLightObjs(objs);
         }
       });
-      panel.$on('hide', () => {
-        if (typeof vm.clearHighLight === 'function') vm.clearHighLight();
-        if (typeof vm.clearHighLightDom === 'function') vm.clearHighLightDom();
-      });
+      panel.$on('hide', () => this.clearNativeHighlight());
       panel.$on('aiChat', (text) => {
         if (typeof vm.showAiChatPanel === 'function') vm.showAiChatPanel(text);
       });
@@ -2715,45 +2919,39 @@
         bottom: vpY + vpH,
       };
 
-      const reqToken = ++this.clickToken;
-      this.clickAbortController?.abort();
-      this.clickAbortController = new AbortController();
-      const clickController = this.clickAbortController;
-      const clickSignal = clickController.signal;
-      const clickTimeoutId = setTimeout(() => clickController.abort(), 15000);
+      this.cancelPendingClick();
+      const reqToken = this.clickToken;
+      const controller = new AbortController();
+      this.clickAbortController = controller;
       const rangeStr = `${start}-${end}`;
-      let toastTimer = setTimeout(() => {
-        if (typeof vm.$toast === 'function') vm.$toast('加载想法中...', 15000);
+      this.toastTimer = setTimeout(() => {
+        if (typeof vm.$toast !== 'function') return;
+        this.toastVisible = true;
+        vm.$toast('加载想法中...', CLICK_TIMEOUT_MS);
       }, 450);
 
       try {
         let data = null;
         if (this.ensureStoreModule()) {
-          data = await vm.$store.dispatch('ACTION_SYNC_BOOK_UNDERLINE_REVIEWS', {
-            bookId: vm.bookId,
-            chapterUid,
-            range: rangeStr,
-          });
-        } else {
-          const resp = await fetch('/web/book/readReviews', {
-            method: 'POST',
-            credentials: 'same-origin',
-            signal: clickSignal,
-            headers: { 'Content-Type': 'application/json;charset=UTF-8' },
-            body: JSON.stringify({
+          data = await withTimeout(
+            vm.$store.dispatch('ACTION_SYNC_BOOK_UNDERLINE_REVIEWS', {
               bookId: vm.bookId,
               chapterUid,
-              reviews: [{ range: rangeStr, maxIdx: 0, count: 30, synckey: 0 }],
+              range: rangeStr,
             }),
-          });
-          if (!resp.ok) throw new Error(`readReviews HTTP ${resp.status}`);
-          const json = await resp.json();
-          data = (json && json.data && json.data.reviews && json.data.reviews[0]) || {};
+            CLICK_TIMEOUT_MS,
+            controller
+          );
+        } else {
+          data = await withTimeout(
+            this.fetchReviewsFallback(vm.bookId, chapterUid, rangeStr, controller.signal),
+            CLICK_TIMEOUT_MS,
+            controller
+          );
         }
 
-        clearTimeout(toastTimer);
-        if (typeof vm.$hideToast === 'function') vm.$hideToast();
         if (reqToken !== this.clickToken) return;
+        this.clearLoadingToast();
 
         // 合并当前用户自己在该划线区间内的想法
         const clickedRange = { start, end };
@@ -2792,9 +2990,7 @@
               if (typeof vm.syncMyNote === 'function') {
                 vm.syncMyNote({ bookmark: '', review: 'append' });
               }
-              if (vm.hasLogin && vm.$store._actions && vm.$store._actions.ACTION_SYNC_USER_THOUGHTS) {
-                vm.$store.dispatch('ACTION_SYNC_USER_THOUGHTS', { bookId: vm.bookId });
-              }
+              this.syncUserThoughts();
             },
           });
         } else {
@@ -2802,33 +2998,29 @@
             reviews: merged,
             totalCount: (data && data.totalCount) || merged.length,
             excerpt: subObjs.map((o) => (o && o.text) || '').join(''),
-            onClose: () => {
-              if (typeof vm.clearHighLight === 'function') vm.clearHighLight();
-              if (typeof vm.clearHighLightDom === 'function') vm.clearHighLightDom();
-            },
+            onClose: () => this.clearNativeHighlight(),
           });
         }
       } catch (err) {
-        clearTimeout(toastTimer);
-        if (typeof vm.$hideToast === 'function') vm.$hideToast();
-        if (reqToken === this.clickToken && (!err || err.name !== 'AbortError') && typeof vm.$toast === 'function') {
-          vm.$toast('加载书友想法失败，请稍后重试');
+        // 已被新的点击或换章取代，界面状态由后者负责
+        if (reqToken !== this.clickToken) return;
+        debugLog('openThoughtsForRange:error', err);
+        this.clearLoadingToast();
+        this.clearNativeHighlight();
+        if (typeof vm.$toast === 'function') {
+          vm.$toast(err && err.name === 'TimeoutError'
+            ? '加载书友想法超时，请稍后重试'
+            : '加载书友想法失败，请稍后重试');
         }
       } finally {
-        clearTimeout(clickTimeoutId);
         if (reqToken === this.clickToken) this.clickAbortController = null;
       }
     }
 
     dispose() {
       this.disposed = true;
-      this.syncToken++;
-      this.clickToken++;
-      this.syncAbortController?.abort();
-      this.clickAbortController?.abort();
-      this.syncAbortController = null;
-      this.clickAbortController = null;
-      this.syncRequestKey = null;
+      this.cancelPendingSync();
+      this.cancelPendingClick();
       cancelIdle(this.syncIdleHandle);
       cancelIdle(this.panelWarmupHandle);
       this.syncIdleHandle = null;
@@ -2847,17 +3039,7 @@
       if (this.layerEl && this.layerEl.isConnected) {
         this.layerEl.remove();
       }
-      if (this.nativePanel) {
-        try {
-          this.nativePanel.$destroy();
-          if (this.nativePanel.$el && this.nativePanel.$el.isConnected) {
-            this.nativePanel.$el.remove();
-          }
-        } catch (_) {
-          /* ignore */
-        }
-        this.nativePanel = null;
-      }
+      this.destroyNativePanel();
     }
   }
 
@@ -2896,6 +3078,8 @@
 
     const drawer = document.createElement('div');
     drawer.className = 'wrp-fallback-drawer';
+    drawer.setAttribute('role', 'dialog');
+    drawer.setAttribute('aria-label', '热门想法');
     drawer.setAttribute('data-wr-ignore', '1');
     ['mousedown', 'mouseup', 'click', 'wheel'].forEach((evt) =>
       drawer.addEventListener(evt, (e) => e.stopPropagation())
@@ -2908,6 +3092,7 @@
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'wrp-close-btn';
+    closeBtn.setAttribute('aria-label', '关闭');
     closeBtn.textContent = '×';
     closeBtn.addEventListener('click', closeAll);
     head.appendChild(titleSpan);
@@ -2992,7 +3177,7 @@
       } else {
         const modeTag = nativePanelOptions
           ? '原生面板'
-          : (scannedFactoryIds.size > 0 && !panelModuleIdCache && !rawPanelScriptIdCache ? '兼容面板' : '');
+          : (scannedFactoryIds.size > 0 && !panelModuleIds.size && !rawPanelScriptIdCache ? '兼容面板' : '');
         statusPill.textContent = modeTag
           ? `${modeTag} · 本章 ${currentThoughtCount} 处想法`
           : `本章 ${currentThoughtCount} 处想法`;
@@ -3184,7 +3369,7 @@
         <div class="wrp-title">
           <span>阅读样式与书友想法设置</span>
         </div>
-        <button type="button" class="wrp-close-btn" id="wrp-close-btn" title="关闭 (Esc)">×</button>
+        <button type="button" class="wrp-close-btn" id="wrp-close-btn" title="关闭 (Esc)" aria-label="关闭">×</button>
       </div>
 
       <div class="wrp-section">
@@ -3198,10 +3383,10 @@
           <div class="wrp-color-row">
             <span>自定义背景 / 文本</span>
             <div class="wrp-color-pair">
-              <input type="color" class="wrp-color-picker" id="wrp-bg-picker" title="选择背景色">
-              <input type="text" class="wrp-hex-input" id="wrp-bg-hex" maxlength="7" placeholder="#F3EAD8">
-              <input type="color" class="wrp-color-picker" id="wrp-fg-picker" title="选择文本色">
-              <input type="text" class="wrp-hex-input" id="wrp-fg-hex" maxlength="7" placeholder="#2A231B">
+              <input type="color" class="wrp-color-picker" id="wrp-bg-picker" title="选择背景色" aria-label="选择背景色">
+              <input type="text" class="wrp-hex-input" id="wrp-bg-hex" maxlength="7" placeholder="#F3EAD8" aria-label="背景色 HEX 值">
+              <input type="color" class="wrp-color-picker" id="wrp-fg-picker" title="选择文本色" aria-label="选择文本色">
+              <input type="text" class="wrp-hex-input" id="wrp-fg-hex" maxlength="7" placeholder="#2A231B" aria-label="文本色 HEX 值">
             </div>
           </div>
           <div class="wrp-color-row">
@@ -3222,12 +3407,12 @@
         <div id="wrp-width-box">
           <div class="wrp-width-grid">${widthBtnsHtml}</div>
           <div class="wrp-custom-width-row" style="margin-bottom:6px">
-            <input type="range" class="wrp-width-slider" id="wrp-width-slider" min="680" max="1800" step="20">
+            <input type="range" class="wrp-width-slider" id="wrp-width-slider" min="680" max="1800" step="20" aria-label="滚动模式宽度滑块">
           </div>
           <div class="wrp-custom-width-row">
             <span style="font-size:12px;opacity:0.85">自定义:</span>
-            <input type="number" class="wrp-num-input" id="wrp-width-num" min="40" max="2400">
-            <select class="wrp-unit-select" id="wrp-width-unit">
+            <input type="number" class="wrp-num-input" id="wrp-width-num" min="40" max="2400" aria-label="自定义宽度数值">
+            <select class="wrp-unit-select" id="wrp-width-unit" aria-label="宽度单位">
               <option value="px">px</option>
               <option value="%">%</option>
             </select>
@@ -3247,13 +3432,13 @@
             <div class="wrp-hint" style="margin-top:2px">点击正文虚线即可弹出原生想法面板查看/点赞/评论</div>
           </div>
           <label class="wrp-toggle">
-            <input type="checkbox" id="wrp-thoughts-toggle">
+            <input type="checkbox" id="wrp-thoughts-toggle" aria-label="加载并显示书友想法划线">
             <span class="wrp-toggle-track"></span>
           </label>
         </div>
         <div class="wrp-custom-width-row" style="margin-top:8px;padding:0 4px">
           <span style="font-size:12px;opacity:0.82">想法虚线浓度</span>
-          <input type="range" class="wrp-width-slider" id="wrp-thought-opacity" min="20" max="95" step="5">
+          <input type="range" class="wrp-width-slider" id="wrp-thought-opacity" min="20" max="95" step="5" aria-label="想法虚线浓度">
           <span id="wrp-thought-opacity-val" style="font-size:11.5px;width:34px;text-align:right">58%</span>
         </div>
       </div>
@@ -3268,7 +3453,8 @@
     });
     panelEl.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Escape') {
+      // 打开面板后焦点就在面板内，事件又不再冒泡到 window，因此快捷键关闭要在这里处理
+      if (e.key === 'Escape' || (isToggleShortcut(e) && !isEditableTarget(e.target))) {
         e.preventDefault();
         toggleSettingsPanel(false);
       }
@@ -3281,15 +3467,8 @@
     // 1) 主题切换事件
     themeButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
-        const id = btn.dataset.themeId;
-        if (id !== 'custom' && id !== 'default') {
-          const preset = THEME_PRESETS.find((t) => t.id === id);
-          if (preset && preset.bg) {
-            settings.customBg = preset.bg;
-            settings.customText = preset.text;
-          }
-        }
-        settings.themeId = id;
+        // 只切换主题，不改动用户保存的自定义配色
+        settings.themeId = btn.dataset.themeId;
         saveSettings({ immediate: true });
         applyThemeAndWidthVars({ redrawCanvas: true, relayoutWidth: false });
         syncPanelControlsState();
@@ -3307,8 +3486,10 @@
     let pendingFg = null;
 
     const flushCustomColorPair = (immediateSave) => {
-      if (pendingBg) settings.customBg = normalizeHex(pendingBg, settings.customBg);
-      if (pendingFg) settings.customText = normalizeHex(pendingFg, settings.customText);
+      // 以当前正在显示的配色为起点：在预设上只改其中一色时，另一色沿用该预设
+      const base = getActiveColors() || { bg: settings.customBg, text: settings.customText };
+      settings.customBg = normalizeHex(pendingBg || base.bg, base.bg);
+      settings.customText = normalizeHex(pendingFg || base.text, base.text);
       pendingBg = null;
       pendingFg = null;
       settings.themeId = 'custom';
@@ -3374,11 +3555,11 @@
     panelEl.querySelectorAll('[data-blend-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         settings.buttonBlendMode = btn.dataset.blendMode;
-        if (settings.themeId === 'default') {
-          settings.themeId = 'parchment';
-        }
+        // 融合风格依赖自定义主题；从「原生默认」切入时文字色也会变，需要一并重绘画布
+        const themeChanged = settings.themeId === 'default';
+        if (themeChanged) settings.themeId = 'parchment';
         saveSettings({ immediate: true });
-        applyThemeAndWidthVars({ redrawCanvas: false, relayoutWidth: false });
+        applyThemeAndWidthVars({ redrawCanvas: themeChanged, relayoutWidth: false });
         syncPanelControlsState();
       });
     });
@@ -3408,14 +3589,10 @@
 
     const commitCustomWidth = () => {
       const unit = widthUnit.value === '%' ? '%' : 'px';
-      let num = Number(widthNum.value);
-      if (unit === '%') {
-        num = Number.isFinite(num) ? Math.max(40, Math.min(96, Math.round(num))) : 85;
-      } else {
-        num = Number.isFinite(num) ? Math.max(560, Math.min(2400, Math.round(num))) : 1240;
-      }
+      // 输入为空或无效时沿用当前值，而不是跳到最小宽度
+      const current = unit === settings.customWidthUnit ? settings.customWidthVal : undefined;
+      settings.customWidthVal = clampCustomWidth(widthNum.value, unit, current);
       settings.customWidthUnit = unit;
-      settings.customWidthVal = num;
       settings.widthMode = 'custom';
       saveSettings({ immediate: true });
       applyThemeAndWidthVars({ redrawCanvas: false, relayoutWidth: true });
@@ -3466,12 +3643,7 @@
       if (opacityRafId) return;
       opacityRafId = requestAnimationFrame(() => {
         opacityRafId = 0;
-        const alpha = settings.thoughtLineOpacity;
-        const nextLine = activePalette
-          ? rgbaStr(activePalette.fgRgb, alpha)
-          : `rgba(120, 126, 136, ${alpha.toFixed(2)})`;
-        if (activePalette) activePalette.thoughtLine = nextLine;
-        setRootCssVar('--wrp-thought-line', nextLine);
+        if (isOnReaderRoute) setRootCssVar('--wrp-thought-line', getThoughtLineColor());
       });
     });
     opacitySlider.addEventListener('change', () => saveSettings({ immediate: true }));
@@ -3524,10 +3696,19 @@
   let domCheckRaf = 0;
   let domReadyDone = false;
 
+  // 兼容 Windows/Linux Alt+W 与 macOS Option+W（后者 e.key 为特殊字符，需看 e.code）
+  function isToggleShortcut(e) {
+    return e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing &&
+      (e.code === 'KeyW' || e.key === 'w' || e.key === 'W');
+  }
+
+  const NON_TEXT_INPUT_TYPES = new Set(['range', 'checkbox', 'radio', 'color', 'button', 'submit', 'reset']);
+
   function isEditableTarget(target) {
     if (!target || typeof target !== 'object') return false;
     const tag = target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') return !NON_TEXT_INPUT_TYPES.has(target.type);
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
     if (target.isContentEditable) return true;
     if (typeof target.closest === 'function' && target.closest('[contenteditable="true"], .ck-content')) {
       return true;
@@ -3544,6 +3725,9 @@
       if (!controlBtnEl || !controlBtnEl.isConnected) {
         mountReaderControlButton();
       }
+      for (const vm of [...readerVms]) {
+        if (vm._isDestroyed) onVueComponentDestroy(vm);
+      }
       if (readerVms.size === 0) {
         scanExistingDomForVueInstances();
       }
@@ -3552,27 +3736,34 @@
 
   const readerShellSelectors = '.readerControls, .readerContent, .app_content, .wr_horizontalReader, .renderTargetContainer';
 
+  function isOwnNode(node) {
+    return node.nodeType === 1 && /(?:^|\s)wrp-/.test(node.getAttribute('class') || '');
+  }
+
   function isReaderShellNode(node) {
-    if (!node || node.nodeType !== 1) return false;
-    if (node.classList && Array.from(node.classList).some((name) => name.startsWith('wrp-'))) return false;
-    return Boolean(
-      (typeof node.matches === 'function' && node.matches(readerShellSelectors)) ||
-      (typeof node.querySelector === 'function' && node.querySelector(readerShellSelectors))
-    );
+    if (node.nodeType !== 1 || isOwnNode(node)) return false;
+    if (node.matches(readerShellSelectors)) return true;
+    return node.firstElementChild !== null && node.querySelector(readerShellSelectors) !== null;
+  }
+
+  function hasReaderShellNode(nodes) {
+    for (let i = 0; i < nodes.length; i++) {
+      if (isReaderShellNode(nodes[i])) return true;
+    }
+    return false;
   }
 
   function shouldCheckReaderMutations(records) {
-    if (!records || !records.length) return false;
     if (!controlBtnEl || !controlBtnEl.isConnected) return true;
-    if (readerVms.size === 0) {
-      return records.some((record) => isReaderShellNode(record.target) ||
-        Array.from(record.addedNodes || []).some(isReaderShellNode) ||
-        Array.from(record.removedNodes || []).some(isReaderShellNode));
+    const waitingForVm = readerVms.size === 0;
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i];
+      // 划线层一次会插入数百个节点，都是脚本自己的变更，直接跳过
+      if (isOwnNode(record.target)) continue;
+      if (hasReaderShellNode(record.addedNodes) || hasReaderShellNode(record.removedNodes)) return true;
+      if (waitingForVm && isReaderShellNode(record.target)) return true;
     }
-    return records.some((record) =>
-      Array.from(record.addedNodes || []).some(isReaderShellNode) ||
-      Array.from(record.removedNodes || []).some(isReaderShellNode)
-    );
+    return false;
   }
 
   function connectReaderObservers() {
@@ -3584,7 +3775,7 @@
     }
     if (!treeObserver) {
       treeObserver = new MutationObserver((records) => {
-        if (shouldCheckReaderMutations(records)) scheduleReaderDomCheck();
+        if (!domCheckRaf && shouldCheckReaderMutations(records)) scheduleReaderDomCheck();
       });
     }
     if (document.body) {
@@ -3630,10 +3821,7 @@
     flushPendingColorInput = null;
     disconnectReaderObservers();
     cancelCanvasRepaint();
-    if (relayoutTimer) {
-      clearTimeout(relayoutTimer);
-      relayoutTimer = null;
-    }
+    cancelRelayout();
     for (const ctrl of scrollControllers.values()) {
       try { ctrl.dispose(); } catch (err) { debugLog('controllerDispose:error', err); }
     }
@@ -3652,9 +3840,9 @@
 
   function handleSpaRouteCheck() {
     const nextIsReader = isReaderRoutePath();
-    const nextRouteKey = nextIsReader ? getReaderRouteKey() : '';
+    const nextBookKey = nextIsReader ? getReaderBookKey() : '';
     const routeChanged = nextIsReader !== isOnReaderRoute ||
-      (nextIsReader && nextRouteKey !== readerRouteKey);
+      (nextIsReader && nextBookKey !== readerBookKey);
     if (!routeChanged) {
       if (isOnReaderRoute && domReadyDone) {
         scheduleReaderDomCheck();
@@ -3663,7 +3851,7 @@
     }
     if (isOnReaderRoute) deactivateReaderRouteLifecycle();
     isOnReaderRoute = nextIsReader;
-    readerRouteKey = nextRouteKey;
+    readerBookKey = nextBookKey;
     debugLog('routeChanged', { isOnReaderRoute, pathname: window.location.pathname });
     if (isOnReaderRoute) {
       activateReaderRouteLifecycle();
@@ -3716,29 +3904,26 @@
         }
         return;
       }
-      // 兼容 Windows/Linux Alt+W 与 macOS Option+W (e.code === 'KeyW')，且避让输入框与富文本编辑器
-      if (
-        e.altKey &&
-        !e.ctrlKey &&
-        !e.metaKey &&
-        (e.code === 'KeyW' || e.key === 'w' || e.key === 'W')
-      ) {
-        if (isEditableTarget(e.target)) return;
+      if (isToggleShortcut(e) && !isEditableTarget(e.target)) {
         e.preventDefault();
         toggleSettingsPanel();
       }
     });
 
+    let resizeTimer = 0;
     window.addEventListener('resize', () => {
       if (panelEl && panelEl.classList.contains('wrp-visible')) {
         positionPanelNearButton();
       }
-      if (isOnReaderRoute) {
+      // 拖拽窗口时 resize 每帧触发，整章划线的几何重算等尺寸稳定后再做
+      clearTimeout(resizeTimer);
+      if (!scrollControllers.size) return;
+      resizeTimer = setTimeout(() => {
         for (const ctrl of scrollControllers.values()) {
           ctrl.invalidateGeometryCache();
           if (ctrl.currentRanges.length > 0) ctrl.scheduleRenderUnderlines();
         }
-      }
+      }, 160);
     });
 
     // 多标签页设置实时同步
@@ -3780,7 +3965,7 @@
 
   // 公开轻量诊断接口，便于控制台验证运行状态与耗时指标
   window.__wrStyleThoughtsEnhancer = {
-    version: '1.0.4',
+    version: SCRIPT_VERSION,
     get status() {
       return {
         route: isOnReaderRoute ? 'reader' : 'non-reader',
