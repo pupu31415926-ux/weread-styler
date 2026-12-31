@@ -1,0 +1,375 @@
+/*
+ * 作用于微信读书页面本身的样式。
+ *
+ * 主题规则统一以 :is(html[data-wrp-theme], #wrp) 开头：#wrp 不会匹配任何元素，
+ * 只用来把优先级提高到 ID 级别，免去为站点的每种类名组合重复书写选择器。
+ */
+
+/* ---------- 纸面 ---------- */
+
+html[data-wrp-theme='light'] { color-scheme: light; }
+html[data-wrp-theme='dark'] { color-scheme: dark; }
+html[data-wrp-theme],
+:is(html[data-wrp-theme], #wrp) body,
+:is(html[data-wrp-theme], #wrp) .readerContent,
+:is(html[data-wrp-theme], #wrp) .wr_horizontalReader .wr_horizontalReader_app_content,
+:is(html[data-wrp-theme], #wrp) .wr_horizontalReader .readerChapterContent_container {
+  background-color: var(--wrp-outer-bg) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) .readerContent .app_content,
+:is(html[data-wrp-theme], #wrp) .wr_horizontalReader .readerChapterContent,
+:is(html[data-wrp-theme], #wrp) .wrp-neutral-block {
+  background-color: var(--wrp-bg) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) body,
+:is(html[data-wrp-theme], #wrp) .app_content,
+:is(html[data-wrp-theme], #wrp) .wr_horizontalReader_app_content,
+:is(html[data-wrp-theme], #wrp) .readerChapterContent,
+:is(html[data-wrp-theme], #wrp) .readerContentHeader,
+:is(html[data-wrp-theme], #wrp) .readerHeader,
+:is(html[data-wrp-theme], #wrp) .chapterContentError {
+  color: var(--wrp-text) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) .renderTargetContainer .renderTargetContent pre {
+  background-color: var(--wrp-card-bg) !important;
+  color: var(--wrp-text) !important;
+  border: 1px solid var(--wrp-border) !important;
+}
+
+/* 试读章节末尾的渐隐 */
+:is(html[data-wrp-theme], #wrp) .readerChapterContent .renderTargetContainer_needPay::after,
+:is(html[data-wrp-theme], #wrp) .wr_horizontalReader .readerFooter_needPay::before {
+  background: linear-gradient(180deg, transparent, var(--wrp-bg) 42%, var(--wrp-bg)) !important;
+}
+
+/* ---------- 顶栏 ---------- */
+
+/* 不使用 backdrop-filter：它会在滚动时逐帧重新采样，而高不透明度的底色已看不出差别 */
+:is(html[data-wrp-theme], #wrp) .readerTopBar {
+  background-color: var(--wrp-topbar-bg) !important;
+  border-bottom-color: var(--wrp-border) !important;
+}
+
+/*
+ * 双栏模式里正文是单独的一块纸，顶栏和两侧按钮都放在外面的底色上，因此顶栏不再单独铺纸色。
+ * 滚动模式里顶栏是纸的上沿，保持与正文一致。
+ */
+html[data-wrp-mode='horizontal']:is(html[data-wrp-theme], #wrp) .readerTopBar {
+  border-bottom-color: transparent !important;
+  background-color: var(--wrp-outer-bg) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) .readerTopBar_title_chapter { color: var(--wrp-text) !important; }
+
+:is(html[data-wrp-theme], #wrp) :is(.readerTopBar_title_link, .readerTopBar_switcher, .readerTopBar_link),
+:is(html[data-wrp-theme], #wrp) .readerTopBar_addToShelf_wrapper,
+:is(html[data-wrp-theme], #wrp) .readerTopBar_addToShelf_wrapper :is(svg, path, span) {
+  color: var(--wrp-text-sec) !important;
+  fill: var(--wrp-text-sec) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) :is(.readerTopBar_title_link, .readerTopBar_switcher, .readerTopBar_link):hover,
+:is(html[data-wrp-theme], #wrp) .readerTopBar_addToShelf_wrapper:hover,
+:is(html[data-wrp-theme], #wrp) .readerTopBar_addToShelf_wrapper:hover :is(svg, path, span) {
+  color: var(--wrp-text) !important;
+  fill: var(--wrp-text) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) .readerTopBar_link_sep { background-color: var(--wrp-border-strong) !important; }
+
+/* ---------- 右侧按钮 ---------- */
+
+:is(html[data-wrp-theme], #wrp) :is(.readerControls_item:not(.active), .readerControls_fontSize) {
+  box-sizing: border-box !important;
+  border: 1px solid var(--wrp-border) !important;
+  background-color: var(--wrp-btn-bg) !important;
+  box-shadow: var(--wrp-shadow) !important;
+  color: var(--wrp-text) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) :is(.readerControls_item:not(.active), .readerControls_fontSize):hover {
+  border-color: var(--wrp-border-strong) !important;
+  background-color: var(--wrp-btn-hover) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) .readerControls_item:not(.active):active {
+  background-color: var(--wrp-btn-active) !important;
+}
+
+html[data-wrp-invert-icons] .readerControls_item:not(.active) .icon,
+html[data-wrp-invert-icons] .wrp-button svg,
+html[data-wrp-invert-icons] .readerControls_fontSize :is(.icon, .iconLeft, .iconRight),
+html[data-wrp-invert-icons] .readerChapterContent .reader_footer_note {
+  filter: invert(0.86) hue-rotate(180deg) !important;
+}
+
+/* ---------- 章末 ---------- */
+
+:is(html[data-wrp-theme], #wrp) :is(.readerFooter, .readerFooter_desc) { color: var(--wrp-text-sec) !important; }
+:is(html[data-wrp-theme], #wrp) .readerFooter_last_page { background-color: var(--wrp-subtle-fill) !important; }
+
+:is(html[data-wrp-theme], #wrp) .readerFooter_button:not(.blue) {
+  border: 1px solid var(--wrp-border) !important;
+  background-color: var(--wrp-btn-bg) !important;
+  box-shadow: var(--wrp-shadow) !important;
+  color: var(--wrp-accent) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) .readerFooter_button:not(.blue):hover {
+  background-color: var(--wrp-btn-hover) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) :is(.readerFooter_ending_recommend, .readerMemberCardTipsNew, .readerLoginGuide) {
+  border: 1px solid var(--wrp-border) !important;
+  background-color: var(--wrp-card-bg) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) .readerFooter_ending_title { color: var(--wrp-text) !important; }
+:is(html[data-wrp-theme], #wrp) .readerFooter_ending_time { color: var(--wrp-text-muted) !important; }
+
+/* ---------- 目录、笔记、字号面板、想法面板 ---------- */
+
+:is(html[data-wrp-theme], #wrp) :is(
+  .readerCatalog,
+  .readerNotePanel,
+  .font-panel-content,
+  .font-panel-content_sticky,
+  .reader_float_panel_container[data-v-1358ac80],
+  .reviews_panel .reader_float_panel_container,
+  .readerBottomSettingPanel,
+  .readerBottomBar_content
+) {
+  background-color: var(--wrp-panel-bg) !important;
+  box-shadow: var(--wrp-panel-shadow) !important;
+  color: var(--wrp-text) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) .font-panel-content-arrow { border-left-color: var(--wrp-panel-bg) !important; }
+
+:is(html[data-wrp-theme], #wrp) :is(
+  .font-panel-content-fonts-item:not(.selected),
+  .font-panel-content-fonts-tab-selected,
+  .reader_float_reviews_panel_item_top_container,
+  .reader_float_reviews_panel_item_bottom_container
+) {
+  background-color: var(--wrp-card-bg) !important;
+  color: var(--wrp-text) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) :is(
+  .readerCatalog_bookInfo_title,
+  .readerCatalog_list_item:not(.readerCatalog_list_item_selected, .readerCatalog_list_item_disabled),
+  .sectionListItem_title,
+  .font-panel-content-title,
+  .font-panel-content-fonts-tab-item.selected,
+  .reader_float_panel_header_title,
+  .reader_float_reviews_panel_item_content,
+  .reader_float_panel_reviewDetail_operator_textarea
+) {
+  color: var(--wrp-text) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) :is(
+  .readerCatalog_bookInfo_author,
+  .readerCatalog_searchBar_cancel,
+  .font-panel-content-fonts-tab-item:not(.selected),
+  .reader_float_reviews_panel_item_header_name,
+  .reader_float_panel_reviewDetail .ck.ck-content
+) {
+  color: var(--wrp-text-sec) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) :is(
+  .readerCatalog_bookInfo_updateTime,
+  .readerCatalog_list_item_meta,
+  .reader_float_reviews_panel_item_bottom_item
+) {
+  color: var(--wrp-text-muted) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) :is(.readerCatalog_list_item_inner, .readerCatalog_actions_inner)::after,
+:is(html[data-wrp-theme], #wrp) .sectionListItem_divider {
+  border-color: var(--wrp-border) !important;
+}
+
+:is(html[data-wrp-theme], #wrp) :is(
+  .readerCatalog_searchBar_inner,
+  .readerCatalog_searchBar_left,
+  .reader_float_panel_reviewDetail_operator_textarea_container
+) {
+  background-color: var(--wrp-subtle-fill) !important;
+}
+
+/* ---------- 滚动条 ---------- */
+
+html[data-wrp-theme]::-webkit-scrollbar,
+html[data-wrp-theme] :is(body, pre, textarea, .readerCatalog_list, .readerNotePanel_bottom, .reader_float_panel_container, .reviews_panel [class*='list'], .readerReviewDetailPanel)::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+html[data-wrp-theme]::-webkit-scrollbar-track,
+html[data-wrp-theme] :is(body, pre, textarea, .readerCatalog_list, .readerNotePanel_bottom, .reader_float_panel_container, .reviews_panel [class*='list'], .readerReviewDetailPanel)::-webkit-scrollbar-track {
+  background: transparent;
+}
+html[data-wrp-theme]::-webkit-scrollbar-thumb,
+html[data-wrp-theme] :is(body, pre, textarea, .readerCatalog_list, .readerNotePanel_bottom, .reader_float_panel_container, .reviews_panel [class*='list'], .readerReviewDetailPanel)::-webkit-scrollbar-thumb {
+  border-radius: 99px;
+  background: var(--wrp-scrollbar);
+}
+html[data-wrp-theme]::-webkit-scrollbar-thumb:hover,
+html[data-wrp-theme] :is(body, pre, textarea, .readerCatalog_list, .readerNotePanel_bottom, .reader_float_panel_container, .reviews_panel [class*='list'], .readerReviewDetailPanel)::-webkit-scrollbar-thumb:hover {
+  background: var(--wrp-scrollbar-hover);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  html[data-wrp-theme] { scrollbar-color: var(--wrp-scrollbar) transparent; }
+}
+
+/* ---------- 滚动模式的页面宽度 ---------- */
+
+@media (min-width: 768px) {
+  html[data-wrp-mode='scroll'] {
+    --wrp-page-width: min(var(--wrp-scroll-width, 1000px), calc(100vw - 104px));
+    /* 滚动条始终占位，避免它出现时引起首屏二次排版 */
+    overflow-y: scroll;
+  }
+
+  html[data-wrp-mode='scroll'] .readerContent .app_content,
+  html[data-wrp-mode='scroll'] .readerTopBar,
+  html[data-wrp-mode='scroll'] .navBar_inner,
+  html[data-wrp-mode='scroll'] .readerContent .readerMemberCardTips,
+  html[data-wrp-mode='scroll'] .readerContent .readerMemberCardTipsNew,
+  html[data-wrp-mode='scroll'] .readerReviewDetailPanel {
+    width: var(--wrp-page-width) !important;
+    max-width: var(--wrp-page-width) !important;
+  }
+
+  /* 按钮栏与抽屉贴着页面边缘走，窗口变窄时退到窗口内侧 */
+  html[data-wrp-mode='scroll'] .readerControls {
+    right: max(14px, calc((100vw - var(--wrp-page-width)) / 2 - 68px)) !important;
+    left: auto !important;
+    margin-left: 0 !important;
+  }
+
+  html[data-wrp-mode='scroll'] :is(.readerCatalog, .readerNotePanel) {
+    right: max(70px, calc((100vw - var(--wrp-page-width)) / 2)) !important;
+    left: auto !important;
+    margin-left: 0 !important;
+  }
+}
+
+/* ---------- 书友想法 ---------- */
+
+.wrp-thoughts {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  contain: layout style;
+  pointer-events: none;
+}
+
+.wrp-thoughts svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.wrp-thoughts path {
+  fill: none;
+  stroke: var(--wrp-thought-line, rgba(120, 126, 136, 0.58));
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+
+.wrp-hit {
+  position: absolute;
+  box-sizing: border-box;
+  border-bottom: 1.5px solid var(--wrp-thought-line-hover, #1b88ee);
+  background-color: var(--wrp-border, rgba(27, 136, 238, 0.08));
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* ---------- 入口按钮 ---------- */
+
+/*
+ * 与相邻的原生按钮保持一致。原生图标是固定颜色的图片，不随主题变化，只在悬停时加深
+ * （夜间为变亮），所以这里使用同样的固定色值，明暗相反时也套用同一个翻转滤镜。
+ */
+.wrp-button {
+  --wrp-icon: #858c96;
+  --wrp-icon-strong: #212832;
+
+  position: relative;
+  cursor: pointer;
+}
+
+body:not(.wr_whiteTheme) .wrp-button { --wrp-icon: #8a8c90; --wrp-icon-strong: #e3e3e4; }
+
+.wrp-button svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: var(--wrp-icon);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+/* 颜料点 */
+.wrp-button path + path { stroke-width: 2.9; }
+
+.wrp-button:is(:hover, [aria-expanded='true']) svg { stroke: var(--wrp-icon-strong); }
+
+/* 悬停时的文字标签，位置与原生按钮相同：滚动模式在右侧，双栏模式在左侧 */
+.wrp-tip {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 6px);
+  color: var(--wrp-icon);
+  font-size: 12px;
+  line-height: 1;
+  pointer-events: none;
+  transform: translateY(-50%);
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.wrp-button[data-tip='left'] .wrp-tip { right: calc(100% + 6px); left: auto; }
+.wrp-button:is(:hover, :focus-visible) .wrp-tip { visibility: visible; }
+
+.wrp-button:focus-visible {
+  outline: 2px solid var(--wrp-text, #1b88ee) !important;
+  outline-offset: 2px;
+}
+
+.wrp-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--wrp-accent, #1b88ee);
+  color: var(--wrp-on-accent, #fff);
+  font: 600 10px/16px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.wrp-badge:empty { display: none; }
+
+/* ---------- 切换配色时的整页淡化 ---------- */
+
+html[data-wrp-crossfade]::view-transition { pointer-events: none; }
+
+html[data-wrp-crossfade]::view-transition-old(root),
+html[data-wrp-crossfade]::view-transition-new(root) {
+  animation-duration: 0.24s;
+}
