@@ -97,4 +97,4 @@ npm run verify    # 提交前的全部检查
 
 ## 许可
 
-[GPLV3](./LICENSE)。繁简字表取自 [OpenCC](https://github.com/BYVoid/OpenCC)，按 Apache License 2.0 使用。
+[GPLv3](./LICENSE)。繁简字表取自 [OpenCC](https://github.com/BYVoid/OpenCC)，按 Apache License 2.0 使用。
