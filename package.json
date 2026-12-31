@@ -1,0 +1,40 @@
+{
+  "name": "weread-styler",
+  "version": "3.6.0",
+  "private": true,
+  "description": "微信读书网页版的配色、页面宽度与书友想法增强脚本",
+  "license": "MIT",
+  "author": "pupu31415926-ux",
+  "homepage": "https://github.com/pupu31415926-ux/weread-styler",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pupu31415926-ux/weread-styler.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "check:build": "node scripts/build.js --check",
+    "lint": "eslint .",
+    "typecheck": "tsc",
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "node --test \"tests/unit/*.test.js\"",
+    "test:e2e": "playwright test",
+    "demo": "node scripts/demo.js",
+    "screenshots": "node scripts/screenshots.js",
+    "verify": "npm run lint && npm run typecheck && npm run check:build && npm test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "~1.63.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "rollup": "^5.2.1",
+    "typescript": "^7.1.2",
+    "vue": "^2.7.16",
+    "vuex": "^3.6.2"
+  }
+}

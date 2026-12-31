@@ -1,0 +1,57 @@
+/* 接近微信读书原生外观的最小样式，让脚本的覆盖规则有真实的对手 */
+* { box-sizing: border-box; }
+body { margin: 0; background: #1c1c1e; color: #b2b4b8; font: 14px/1.5 "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+body.wr_whiteTheme { background: #f6f7f9; color: #5d646e; }
+button { border: 0; font: inherit; }
+.app_content { position: relative; max-width: 1000px; min-height: 100vh; margin: 0 auto; background: #262628; }
+.wr_whiteTheme .app_content { background: #fff; }
+.readerTopBar { position: fixed; z-index: 5; top: 0; display: flex; width: 100%; max-width: 1000px; height: 72px; align-items: center; justify-content: space-between; padding: 0 24px; border-bottom: 1px solid rgba(128, 128, 128, 0.2); background: #262628; }
+.wr_whiteTheme .readerTopBar { background: #fff; }
+.readerTopBar_title { font-size: 16px; }
+.readerTopBar_right { display: flex; gap: 16px; align-items: center; }
+.readerTopBar_link_sep { width: 1px; height: 12px; background: currentColor; }
+.readerChapterContent { padding: 124px 74px 60px; }
+.renderTargetContainer { position: relative; }
+.wr_canvasContainer { position: relative; }
+.wr_canvasContainer canvas { display: block; }
+.wr_decoration { position: absolute; }
+.title_bar { background: #5f0022; }
+.page_block { inset: 90px 0 0; background: #262628; }
+.wr_whiteTheme .page_block { background: #fff; }
+.thin_rule { right: 0; bottom: 0; left: 0; height: 1px; background: #222; }
+.reader_footer_note { position: absolute; z-index: 1; width: 20px; height: 20px; border-radius: 50%; background: #d9a441; cursor: pointer; }
+.reader_toolbar_container { position: absolute; z-index: 10; top: 66px; left: 60px; padding: 14px 40px; border-radius: 8px; background: #333; color: #fff; }
+.readerFooter { padding: 20px 74px 60px; text-align: center; }
+.readerFooter_button { width: 400px; max-width: 100%; height: 60px; border-radius: 12px; background: #353537; color: #fff; }
+.wr_whiteTheme .readerFooter_button { background: #f4f5f7; color: #1b88ee; }
+.readerControls { position: fixed; z-index: 6; bottom: 48px; left: 50%; display: flex; margin-left: 548px; flex-direction: column; gap: 24px; }
+.readerControls_item { display: grid; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: #1c1c1d; color: #b2b4b8; place-items: center; }
+.wr_whiteTheme .readerControls_item { background: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06); color: #5d646e; }
+.icon { width: 20px; height: 20px; background: #8a8c90; mask: var(--i) center / contain no-repeat; }
+.readerControls_item:hover .icon { background: #e3e3e4; }
+.wr_whiteTheme .icon { background: #858c96; }
+.wr_whiteTheme .readerControls_item:hover .icon { background: #212832; }
+.readerControls_item::after { position: absolute; left: 54px; color: #858c96; content: attr(aria-label); font-size: 12px; white-space: nowrap; visibility: hidden; }
+.readerControls_item:hover::after { visibility: visible; }
+.wrp-button::after { content: none; }
+.readerControls > * { position: relative; }
+.icon.catalog { --i: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" stroke="black" stroke-width="1.6" fill="none"><path d="M3 5h14M3 10h14M3 15h14"/></svg>'); }
+.icon.note { --i: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" stroke="black" stroke-width="1.6" fill="none"><path d="M4 16l1-4L14 3l3 3-9 9zM11 6l3 3"/></svg>'); }
+.icon.font { --i: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" stroke="black" stroke-width="1.6" fill="none"><path d="M4 16L10 4l6 12M6 12h8"/></svg>'); }
+.icon.night { --i: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" stroke="black" stroke-width="1.6" fill="none"><path d="M16 12A7 7 0 018 4a7 7 0 108 8z"/></svg>'); }
+.wr_horizontalReader { min-height: 100vh; background: transparent; }
+.wr_horizontalReader .readerTopBar { position: static; max-width: 1280px; margin: 0 auto; padding: 0; border-bottom-color: transparent; background: transparent; }
+.wr_whiteTheme .wr_horizontalReader .readerTopBar { background: transparent; }
+.wr_horizontalReader .readerChapterContent { position: relative; overflow: hidden; width: 1280px; height: 770px; margin: 0 auto; padding: 0; border-radius: 16px; background: #1c1c1d; }
+.wr_whiteTheme .wr_horizontalReader .readerChapterContent { background: #fff; }
+.wr_selection_layer { position: absolute; z-index: 5; inset: 0; }
+.renderTarget_pager_button { position: absolute; z-index: 6; bottom: 24px; height: 32px; padding: 0 14px; border-radius: 16px; background: transparent; color: inherit; }
+.pager_prev { left: 66px; }
+.pager_next { right: 66px; }
+.reader_float_panel_container { position: fixed; z-index: 20; top: 96px; right: 88px; width: 360px; padding: 20px; border-radius: 16px; background: #333; }
+.wr_whiteTheme .reader_float_panel_container { background: #f4f5f7; }
+.reader_float_panel_header_title { margin-bottom: 12px; font-size: 15px; font-weight: 600; }
+.reader_float_reviews_panel_item_top_container { margin-top: 10px; padding: 14px 16px; border-radius: 12px; background: #3d3d40; }
+.wr_whiteTheme .reader_float_reviews_panel_item_top_container { background: #fff; }
+.reader_float_reviews_panel_item_content { margin-top: 4px; font-size: 15px; line-height: 1.6; }
+.shelf { padding: 80px; }
