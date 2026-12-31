@@ -2,7 +2,7 @@
 
 [![版本](https://img.shields.io/github/package-json/v/pupu31415926-ux/weread-styler?label=%E7%89%88%E6%9C%AC&color=1b88ee)](./CHANGELOG.md)
 [![检查](https://github.com/pupu31415926-ux/weread-styler/actions/workflows/ci.yml/badge.svg)](https://github.com/pupu31415926-ux/weread-styler/actions/workflows/ci.yml)
-[![许可](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
+[![许可](https://img.shields.io/badge/license-GPLv3-blue.svg)](./LICENSE)
 
 给[微信读书网页版](https://weread.qq.com)换一张纸：正文和界面整体配色，滚动模式下自由调整页面宽度，并显示书友想法。
 
